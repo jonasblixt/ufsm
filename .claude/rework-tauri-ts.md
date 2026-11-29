@@ -371,6 +371,34 @@ tested behaviour (unit tests, traces of the editor model, headless browser check
       "Idle always reachable"); a "verified" generation profile that drops run-time checks the verifier proved
       unnecessary; optional SMV/Promela export, checked against the interpreter on random models
 
+### Phase A — AI agents (MCP; decisions log 2026-11-29)
+Goal (Jonas): an experience like SolidCraft's MCP, and diagrams that agents draw readably, not only correctly.
+- [x] A1 Shared agent layer `@ufsm/core/agent` (commands by name and path with TypeBox schemas, placement, room via
+      `edit/fit.ts`, outline, simulate, tools over an `AgentHost`) and `ufsm mcp` on stdio, headless; skills
+      `skills/ufsm-modeling/` (workflow + style guide) served as `skill_reference` and resources; docs/mcp.md (2026-11-29)
+- [ ] A1 follow-ups: Jonas to register it (`claude mcp add --scope user ufsm -- node <repo>/node_modules/tsx/dist/cli.mjs
+      <repo>/packages/cli/src/main.ts mcp`) and have Claude draw a few machines; collect the ones that read badly (they
+      decide A4's rules); option.set / target settings commands; a `trace` tool (record or replay a conformance trace)
+- [x] A2 Live bridge: `agents.rs` in the shell (127.0.0.1:27870 or a free port, opt-in Settings › Agents, token per
+      start in `control/token` + `control/current.port`, removed on exit; requests to the webview as `agent-request`,
+      answers through `agents_reply`; `.ufsm` paths an agent opens or saves join the fs scope); `agent-controller.ts`
+      (AgentHost over the active session, one undo step per batch, status line, selection, screenshots by rasterizing
+      the SVG export); `ufsm mcp` auto mode (`bridge.ts`: editor when listening, headless otherwise, moves to a later
+      editor only while untouched, `--headless`/`--connect`) (2026-11-29)
+- [ ] A2 follow-ups: tried on Windows by Jonas (2026-11-29: Claude drew TrafficLight.ufsm in the editor; works); still
+      to try: turn Settings › Agents off mid-session, quit the editor while connected; macOS/Linux (the token file's permissions, WebKit rasterizing the SVG); an "agent connected"
+      marker in the status bar (the shell knows the client count); agent cursor/highlight of what a batch changed;
+      `pending`/`cancel` for long calls; ask before an agent saves over a file the user has open with unsaved changes?
+- [ ] A3 Screenshot headless (the editor's is done with A2): render.ts on the SVG context outside the webview,
+      rasterized with @resvg/resvg-wasm (MPL-2.0, Jonas OK 2026-11-29); needs a text measure without a canvas (fixed
+      advance table for the editor's fonts) and render.ts/svg.ts/theme reachable from the CLI (move to a shared package?)
+- [ ] A4 Readability: design rule warnings for what makes a diagram hard to read (label overlaps, a line through a
+      state, crossings per region, spacing under N, fan-out, a region too dense for its sheet), reported by the batch
+      replies and the Problems tab; then automatic layout of a region (layered, per region, composites sized bottom-up;
+      `layout.region` command and an editor Tidy command)
+- [ ] A5 Polish: `ufsm mcp setup` (writes only its own entry, as SolidCraft's), the editor's agent cursor/activity in the
+      status bar, long calls (`pending`), measure the style guide against Claude-drawn models and tighten it
+
 ### Open questions
 - Event parameters, machine variables, expression guards (`&&`/`||`/`!`)? Guards are bool-only
   (decided 2026-10-09); conditions on data beyond named predicates would come with model-owned variables, not with

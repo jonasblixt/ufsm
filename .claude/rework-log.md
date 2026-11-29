@@ -755,3 +755,18 @@ Measured over the 21 valid legacy models (864 KB):
   `window.ufsm.exportSvg(frame?)`. Tests: export-svg 9 (context, both exports, an off-page sheet of canvas.ufsm,
   colors restored, file names, the setting); browser check 455 passed (13 new: parsed, rasterized, text advance equals
   the canvas's, menu, setting, download). Version 0.11.0.
+- 2026-11-29 A1 (branch `mcp`): `@ufsm/core/agent` (refs, place, commands: 19 edit commands with closed TypeBox
+  schemas, describe, simulate, tools + `callTool` over `AgentHost`), `edit/fit.ts` (growToFit, growBand: enclosing states
+  grow right/down, bands below move with their contents; applied outside-in so inner growth never meets an old limit),
+  `ufsm mcp` (stdio JSON-RPC server, HeadlessHost with an undo stack of documents, generated files only replace uFSM's
+  own), `skills/ufsm-modeling/{SKILL.md,style-guide.md}`, docs/mcp.md, architecture table. Tests: core agent.test.ts,
+  cli mcp.test.ts (new `test` script and test tsconfig for the CLI).
+- 2026-11-29 A2 (branch `mcp`): shell `agents.rs` (agents_start/stop/reply, getrandom 0.3 already in the lock, RunEvent::Exit
+  removes the files; clippy clean), editor `agent-controller.ts` + Settings › Agents (`agents` in settings.json) +
+  `files.openPath/saveTo` + `window.ufsm.agentCall`, CLI `bridge.ts` (EditorLink) and auto mode in `mcp/index.ts`, server
+  takes a per-call ToolRunner. Tests: cli bridge.test.ts (a fake editor speaking the shell's protocol; spawned server),
+  editor agents.test.ts (settings), browser check 467 passed (12 new agent checks incl. a PNG screenshot). The Rust
+  channel itself was compiled and linted but not run against a real webview yet (needs `npm run dev`).
+- 2026-11-29 A2 tried live on Windows (TrafficLight.ufsm drawn by Claude in the editor). Fixed: `ufsm mcp` crashed on a
+  connection reset from the shell (readline re-emits the socket's error; now handled) and kept a half-closed socket
+  open after its input ended (now destroyed); bridge test for a resetting editor (fails without the fix).

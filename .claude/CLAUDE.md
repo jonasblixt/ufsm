@@ -49,10 +49,12 @@ packages/core/          @ufsm/core: everything that is not UI (folders and rules
   test/                 node:test suites (tsx); harness.ts (scripts, differential runs), random-model.ts,
                         backend-contract.ts (what every backend's tests share), {c,cpp,csharp,py,ts,rust,go}-harness.ts,
                         gate.test.ts (the validity gate), boundaries.test.ts (import rules)
-packages/cli/           @ufsm/cli: `ufsm` command (info, check, list, migrate, fmt, run, trace, flatten, ir, generate, schema)
+packages/cli/           @ufsm/cli: `ufsm` command (info, check, list, migrate, fmt, run, trace, flatten, ir, generate, schema,
+                        mcp: the MCP server for AI agents, docs/mcp.md; its tools live in core's agent/)
 apps/editor/            @ufsm/editor: Vite + TypeScript frontend after VS Code (file map in .claude/rules/editor.md)
 apps/editor/src-tauri/  Rust shell: window, dialog and fs plugins (fs reaches only dialog-picked paths), settings.json, icons,
                         updater plugin behind the update_* commands (docs/releasing.md)
+skills/                 Agent Skills served by `ufsm mcp` (ufsm-modeling: workflow + diagram style guide)
 docs/                   architecture, glossary, contributing; format-v1, semantics (normative); backend-{c,cpp,csharp,python,ts,rust,go};
                         releasing (tags, draft releases, the signed updates)
 examples/, tests/models/  models in v1 format (tests/models has canvas.ufsm, the old editor's own logic)
