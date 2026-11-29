@@ -389,10 +389,16 @@ Goal (Jonas): an experience like SolidCraft's MCP, and diagrams that agents draw
       to try: turn Settings › Agents off mid-session, quit the editor while connected; macOS/Linux (the token file's permissions, WebKit rasterizing the SVG); an "agent connected"
       marker in the status bar (the shell knows the client count); agent cursor/highlight of what a batch changed;
       `pending`/`cancel` for long calls; ask before an agent saves over a file the user has open with unsaved changes?
-- [ ] A3 Screenshot headless (the editor's is done with A2): render.ts on the SVG context outside the webview,
-      rasterized with @resvg/resvg-wasm (MPL-2.0, Jonas OK 2026-11-29); needs a text measure without a canvas (fixed
-      advance table for the editor's fonts) and render.ts/svg.ts/theme reachable from the CLI (move to a shared package?)
-- [ ] A4 Readability: design rule warnings for what makes a diagram hard to read (label overlaps, a line through a
+- [x] A3 Screenshot headless: `@ufsm/editor/drawing` (the editor's renderer on the SVG context; boundary test), CLI
+      `render/` (DejaVu fonts from `dejavu-fonts-ttf`, advances read from the TTFs, resvg-wasm with the families
+      rewritten to the bundled names), the headless host's screenshot, `ufsm export <model> -o x.svg|x.png` (closes the
+      SVG export follow-up "export from the CLI") (2026-11-29)
+- [ ] A3 follow-ups: headless pictures use the default theme (light gruvbox), not the user's settings.json theme; the
+      CLI now depends on the editor workspace for drawing: move render/svg/theme/hit into a package of their own if a
+      third user appears; the single-binary CLI must embed the wasm and the fonts (and the DejaVu licence)
+- [ ] A4 Readability (seen in the first headless screenshot, 2026-11-29: a guard/action label running into the target
+      state and over the return label; a state placed beside another, then made taller by its exit actions, so the S
+      route between them kinks; place relative to the final size): design rule warnings for what makes a diagram hard to read (label overlaps, a line through a
       state, crossings per region, spacing under N, fan-out, a region too dense for its sheet), reported by the batch
       replies and the Problems tab; then automatic layout of a region (layered, per region, composites sized bottom-up;
       `layout.region` command and an editor Tidy command)

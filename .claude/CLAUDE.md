@@ -79,6 +79,7 @@ tests/v0/               the v0.5.3 models, unchanged: input of the v0 reader and
 | `npm run ufsm -- flatten <model> [--json]` | Show the flat tables (regions/slots, transitions, offers) |
 | `npm run ufsm -- ir <model> [--json]` | Show the IR as pseudo-code (what backends emit) |
 | `npm run ufsm -- generate <c\|cpp\|csharp\|python\|ts\|rust\|go> <model> -o <dir>` | Generate code (`--prefix` for C, `--class-name` for the others, `--signal-queue`, `--max-microsteps`, `--debug-info`, `--trace`) |
+| `npm run ufsm -- export <model> -o out.png` | Draw a sheet as File › Export SVG does (`.svg` or `.png`; `--sheet n`, `--frame`, `--width px`); the headless renderer of `ufsm mcp`'s screenshot |
 | `npm run gen:editor-fsm` | Regenerate the editor model's `editor-fsm.ts` and `KEYMAP.md` after editing `editor.ufsm` |
 | `npm run gen:schema` | Regenerate `packages/core/schema/ufsm-v1.schema.json` from `src/format/schema.ts` |
 

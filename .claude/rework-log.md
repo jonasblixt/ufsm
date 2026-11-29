@@ -770,3 +770,9 @@ Measured over the 21 valid legacy models (864 KB):
 - 2026-11-29 A2 tried live on Windows (TrafficLight.ufsm drawn by Claude in the editor). Fixed: `ufsm mcp` crashed on a
   connection reset from the shell (readline re-emits the socket's error; now handled) and kept a half-closed socket
   open after its input ended (now destroyed); bridge test for a resetting editor (fails without the fix).
+- 2026-11-29 A3 (branch `mcp`): `apps/editor/src/drawing.ts` + package export; `screenshotSheet` moved to core agent (the
+  editor's controller uses it too); CLI `render/font-metrics.ts`, `render/index.ts` (fontMeasure, machineSvg,
+  rasterize, machinePng), `export.ts` (`ufsm export`), headless host renders; deps @resvg/resvg-wasm 2.6.2,
+  dejavu-fonts-ttf 2.37.3, @ufsm/editor; CLI tsconfig gets the DOM lib (types only). Tests: cli render.test.ts (font
+  advances against known hmtx values, measure, SVG/PNG proportions, sheets, export, headless screenshot through
+  callTool), core boundaries (the drawing entry's reach). `ufsm export examples/dimmer.ufsm -o x.png` takes ~1.2 s cold.
