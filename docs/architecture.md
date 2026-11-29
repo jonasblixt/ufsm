@@ -47,6 +47,7 @@ every import against this table.
 | `ir/` | The IR every backend prints, the lowering from the flat tables, the simplifier, the analysis printers need | `format/`, `semantics/` |
 | `backends/` | One printer per language, `common.ts` (what they share) and `generate.ts` (the one entry point). A printer never imports another | `format/`, `model/`, `check/`, `semantics/`, `ir/`, `runtime/` |
 | `verify/` | Test oracles: the flat-table runner and the IR runner (no entry point exports them) | `format/`, `semantics/`, `ir/`, `runtime/` |
+| `agent/` | What AI agents drive a machine with ([mcp.md](mcp.md)): edit commands by name and path with TypeBox schemas, placement, the outline they read, simulate, the MCP tool definitions and `callTool` over an `AgentHost` (headless in the CLI, live in the editor) | `format/`, `model/`, `diagram/`, `edit/`, `check/`, `semantics/`, `runtime/`, `interp/`, `backends/` |
 
 ### Entry points
 
@@ -56,6 +57,7 @@ every import against this table.
 | `@ufsm/core/diagram` | the editor, the CLI's locations | `diagram/` |
 | `@ufsm/core/edit` | the editor, tests | `edit/` |
 | `@ufsm/core/pipeline` | the CLI's `flatten`/`ir`, tests, new backends | `semantics/`, `ir/` (not the simplifier), the four printers |
+| `@ufsm/core/agent` | `ufsm mcp`, the editor's agent bridge | `agent/` |
 
 The editor and the CLI use only these (checked too). Tests import the oracles and the simplifier by path.
 

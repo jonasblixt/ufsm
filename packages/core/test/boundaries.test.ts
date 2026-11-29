@@ -55,6 +55,7 @@ const ALLOWED: Record<string, string[]> = {
   ir: ["format", "semantics"],
   backends: ["format", "model", "check", "semantics", "ir", "runtime", "version"],
   verify: ["format", "semantics", "ir", "runtime"],
+  agent: ["format", "model", "diagram", "edit", "check", "semantics", "runtime", "interp", "backends"],
 };
 
 /** Files allowed one more folder than their folder is, with the reason. */

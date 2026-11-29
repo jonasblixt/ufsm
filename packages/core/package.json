@@ -10,6 +10,7 @@
     "./diagram": "./src/diagram/index.ts",
     "./edit": "./src/edit/index.ts",
     "./pipeline": "./src/pipeline.ts",
+    "./agent": "./src/agent/index.ts",
     "./schema/v1.json": "./schema/ufsm-v1.schema.json"
   },
   "scripts": {
