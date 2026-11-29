@@ -4,6 +4,8 @@
 // Hide the extra console window on Windows release builds.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod agents;
+
 use std::path::{Component, Path, PathBuf};
 use tauri::Manager;
 use tauri_plugin_fs::FsExt;
@@ -363,6 +365,7 @@ fn main() {
         // Updates: only through the update_* commands below (no updater permission is granted to the webview).
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(PendingUpdate::default())
+        .manage(agents::AgentControl::default())
         .invoke_handler(tauri::generate_handler![
             update_support,
             update_check,
@@ -374,8 +377,17 @@ fn main() {
             recent_files,
             add_recent,
             forget_recent,
-            open_recent
+            open_recent,
+            agents::agents_start,
+            agents::agents_stop,
+            agents::agents_reply
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running uFSM");
+        .build(tauri::generate_context!())
+        .expect("error while building uFSM")
+        .run(|app, event| {
+            // the port and token files must not outlive the app
+            if let tauri::RunEvent::Exit = event {
+                agents::stop(app, &app.state::<agents::AgentControl>());
+            }
+        });
 }

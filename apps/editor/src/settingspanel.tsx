@@ -46,6 +46,53 @@ export interface SettingsProps {
   /** Include the drawing frame in SVG exports. */
   onExportFrame(on: boolean): void;
   updates: UpdateProps;
+  agents: AgentProps;
+}
+
+export interface AgentProps {
+  /** The desktop app (the browser build cannot listen). */
+  available: boolean;
+  listening: boolean;
+  port: number | undefined;
+  /** Why listening failed. */
+  error: string | undefined;
+  onAgents(on: boolean): void;
+}
+
+/** Settings › Agents: let `ufsm mcp` reach the open machines. */
+function AgentsSection({ on, ...a }: AgentProps & { on: boolean }) {
+  const state = !a.available
+    ? "desktop app only"
+    : a.error
+      ? `could not listen: ${a.error}`
+      : a.listening
+        ? `listening on 127.0.0.1:${a.port ?? "?"}`
+        : on
+          ? "starting…"
+          : "off";
+  return (
+    <Section title="Agents">
+      <div class="settings-fields">
+        <Field label="AI agents">
+          <label class="check">
+            <input
+              type="checkbox"
+              class="agents-enabled"
+              aria-label="Let AI agents connect"
+              checked={on}
+              disabled={!a.available}
+              onChange={(e) => a.onAgents(e.currentTarget.checked)}
+            />
+            Let AI agents connect
+          </label>
+        </Field>
+      </div>
+      <div class="dim zoom-about agents-state">
+        {capital(state)}. An agent's MCP server (ufsm mcp) then works on the machine shown here: every change is one
+        undo step. Only programs on this computer that can read your settings folder can connect.
+      </div>
+    </Section>
+  );
 }
 
 const capital = (s: string): string => s.charAt(0).toUpperCase() + s.slice(1);
@@ -222,6 +269,7 @@ export function SettingsTab(p: SettingsProps) {
           File › Export SVG: the whole sheet with its frame, zones and title block, or only the diagram.
         </div>
       </Section>
+      <AgentsSection on={p.settings.agents} {...p.agents} />
       <Section title="Settings file">
         <div class="dim settings-location" title={p.location}>
           {p.location === undefined

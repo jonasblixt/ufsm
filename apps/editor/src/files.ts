@@ -21,6 +21,7 @@ import {
   inTauri,
   openModelFile,
   openRecentFile,
+  readModelPath,
   recentFiles,
   saveModelFile,
   saveTextFile,
@@ -45,6 +46,10 @@ export interface Files {
   /** File › New: an empty machine in a new tab, named untitled (untitled2, ... while those are open). */
   newModel(): void;
   saveModel(saveAs?: boolean): Promise<void>;
+  /** Open a model by path for an agent (the shell granted it); resolves when it is shown. Throws when it cannot. */
+  openPath(path: string): Promise<DocSession>;
+  /** Save the active machine for an agent: to `path`, or where it came from. Returns the path. Throws on failure. */
+  saveTo(path: string | undefined): Promise<string>;
   /** Close a machine; asks first when it has unsaved changes. Resolves true when it was closed. */
   closeDoc(d: DocSession | undefined, force?: boolean): Promise<boolean>;
   /** The sheet shown as SVG text, with or without the drawing frame (default: the setting). */
@@ -124,16 +129,17 @@ export function createFiles(app: App): Files {
   };
 
   /** Show a file that was read: in a new tab, or the tab that already has it. */
-  const showOpened = (file: OpenedFile): void => {
+  const showOpened = (file: OpenedFile): DocSession => {
     // The same file twice would be two diverging copies: show the open one instead.
     const open = inTauri ? ws.sessions.find((d) => d.path === file.path) : undefined;
     if (open) {
       ws.activate(open);
       app.shell.setStatus(`${open.fileName} is already open`);
-      return;
+      return open;
     }
-    showModel(loadModel(file.text), file.name, inTauri ? file.path : undefined);
+    const d = showModel(loadModel(file.text), file.name, inTauri ? file.path : undefined);
     remember(file.path);
+    return d;
   };
   const openFailed = (e: unknown): void => {
     app.shell.setStatus(e instanceof UfsmFormatError ? `Not a valid uFSM model: ${e.message}` : String(e));
@@ -150,6 +156,35 @@ export function createFiles(app: App): Files {
       // No file name in the title block before File › New's first save, as on the canvas.
       ...(d.untitled ? {} : { fileName: d.fileName }),
     });
+
+  /**
+   * Write a machine to `target`, or to a file the user picks (undefined). Returns the path written, or undefined when
+   * the user cancelled.
+   */
+  const writeModel = async (d: DocSession, target: string | undefined): Promise<string | undefined> => {
+    let version = d.history.version;
+    const written = await saveModelFile(
+      (to) => {
+        // A new machine still called by its placeholder takes the name of its file (the generated code is named after it).
+        const name = nameOnSave(d.history.current.name, d.untitled, baseName(to));
+        if (name !== undefined && d.edit((x) => setMachineName(x, name)) && d === ws.active) ws.changed("document");
+        version = d.history.version;
+        return serializeV1(d.history.current);
+      },
+      target,
+      d.fileName,
+    );
+    if (!written) return undefined;
+    d.path = inTauri ? written : undefined;
+    remember(written);
+    d.fileName = baseName(written);
+    d.savedVersion = version;
+    d.untitled = undefined;
+    d.notes = [];
+    ws.changed("document");
+    app.shell.setStatus(`Saved ${d.fileName}`);
+    return written;
+  };
 
   return {
     showModel,
@@ -209,31 +244,21 @@ export function createFiles(app: App): Files {
       const d = ws.active;
       if (!d) return;
       try {
-        let version = d.history.version;
-        const written = await saveModelFile(
-          (target) => {
-            // A new machine still called by its placeholder takes the name of its file (the generated code is named after it).
-            const name = nameOnSave(d.history.current.name, d.untitled, baseName(target));
-            if (name !== undefined && d.edit((x) => setMachineName(x, name)) && d === ws.active) ws.changed("document");
-            version = d.history.version;
-            return serializeV1(d.history.current);
-          },
-          saveAs ? undefined : d.path,
-          d.fileName,
-        );
-        if (!written) return;
-        d.path = inTauri ? written : undefined;
-        remember(written);
-        d.fileName = baseName(written);
-        d.savedVersion = version;
-        d.untitled = undefined;
-        d.notes = [];
-        ws.changed("document");
-        app.shell.setStatus(`Saved ${d.fileName}`);
+        await writeModel(d, saveAs ? undefined : d.path);
       } catch (e) {
         app.shell.setStatus(`Save failed: ${String(e)}`);
         console.error(e);
       }
+    },
+    openPath: async (path) => showOpened(await readModelPath(path)),
+    saveTo: async (path) => {
+      const d = ws.active;
+      if (!d) throw new Error("no machine is open");
+      const target = path ?? d.path;
+      if (!target) throw new Error("the machine has no file yet: give save a path");
+      const written = await writeModel(d, target);
+      if (!written) throw new Error("not saved");
+      return written;
     },
     closeDoc,
     sheetSvg: (frame) => svgOf(ws.active, frame),

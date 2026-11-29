@@ -14,7 +14,7 @@ import { toolHint } from "./canvas/state";
 import { sheetLabel, sheetPath } from "./nav";
 import { buildPalette, type Palette } from "./palette";
 import { renderPanel, type FocusField, type PanelOps, type PanelTab } from "./panel";
-import { customWindowControls, isMac, inTauri, setWindowTitle, windowControls } from "./platform";
+import { agentChannel, customWindowControls, isMac, inTauri, setWindowTitle, windowControls } from "./platform";
 import { openQuickPick } from "./quickpick";
 import { renderTabs } from "./tabs";
 import { renderTitleBar } from "./titlebar";
@@ -174,6 +174,13 @@ export function createShell(app: App): Shell {
         onTheme: s.setTheme,
         onZoom: s.setZoom,
         onExportFrame: s.setExportFrame,
+        agents: {
+          available: agentChannel.available,
+          listening: app.agents.listening,
+          port: app.agents.port,
+          error: app.agents.error,
+          onAgents: s.setAgents,
+        },
         updates: {
           version: app.updates.version ?? UFSM_VERSION,
           phase: app.updates.phase,

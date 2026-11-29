@@ -3756,6 +3756,93 @@ await page.evaluate(() => localStorage.removeItem("ufsm.searchRecent"));
     true,
   );
 }
+// ---------------------------------------------------------------- AI agents
+// The tools `ufsm mcp` forwards through the shell run on the editor's agent host; window.ufsm.agentCall calls them
+// the same way without the channel (the browser build cannot listen).
+{
+  const text = (r) => r.content.find((c) => c.type === "text")?.text ?? "";
+  const tabsBefore = (await U("tabs")).length;
+  const made = await U("agentCall", "new_machine", { name: "lamp" });
+  check(
+    "agent: new_machine opens a tab named by the agent",
+    !made.isError && (await U("tabs")).length === tabsBefore + 1 && /"name": "lamp"/.test(await U("serialize")),
+    text(made),
+  );
+  const built = await U("agentCall", "batch", {
+    commands: [
+      { command: "pseudo.add", params: { kind: "initial" } },
+      { command: "state.add", params: { name: "Off", right_of: "$0", entry: ["lamp_off"] } },
+      { command: "state.add", params: { name: "On", right_of: "Off" } },
+      { command: "transition.add", params: { from: "$0", to: "Off" } },
+      { command: "transition.add", params: { from: "Off", to: "On", on: "eSwitch" } },
+      { command: "transition.add", params: { from: "On", to: "Off", on: "eSwitch" } },
+    ],
+  });
+  const doc = JSON.parse(await U("serialize"));
+  check(
+    "agent: a batch lands in the open machine",
+    !built.isError && doc.machine.root.states.length === 3 && doc.machine.transitions.length === 3,
+    text(built),
+  );
+  check("agent: ...reports the findings after it", /problems now: 0 errors, 0 warnings/.test(text(built)), text(built));
+  check("agent: ...and the status line says what the agent did", /Agent: batch of 6 commands/.test(await U("status")));
+  await U("undo");
+  check("agent: a batch is one undo step", JSON.parse(await U("serialize")).machine.root.states.length === 0);
+  await U("redo");
+  const bad = await U("agentCall", "batch", {
+    commands: [
+      { command: "state.add", params: { name: "Dim", right_of: "On" } },
+      { command: "transition.add", params: { from: "Dim", to: "Nowhere" } },
+    ],
+  });
+  check(
+    "agent: a failing batch changes nothing and names its step",
+    bad.isError &&
+      /step 1 \(transition\.add\) failed/.test(text(bad)) &&
+      JSON.parse(await U("serialize")).machine.root.states.length === 3,
+    text(bad),
+  );
+  check("agent: ...and the status line says it failed", /Agent: batch of 2 commands failed/.test(await U("status")));
+  const off = JSON.parse(await U("serialize")).machine.root.states.find((s) => s.name === "Off").id;
+  await U("select", [off]);
+  const seen = text(await U("agentCall", "inspect_machine"));
+  check(
+    "agent: inspect_machine sees the editor's machine and the user's selection",
+    /machine "lamp"/.test(seen) && /selected in the editor: Off/.test(seen) && /mode: the uFSM editor/.test(seen),
+    seen,
+  );
+  const shot = await U("agentCall", "screenshot", { width: 800 });
+  const img = shot.content[0];
+  check(
+    "agent: screenshot returns a PNG of the sheet",
+    !shot.isError && img.type === "image" && img.mimeType === "image/png" && img.data.startsWith("iVBORw0KGgo"),
+    shot.isError ? text(shot) : img.mimeType,
+  );
+  const size = await page.evaluate(async (data) => {
+    const i = new Image();
+    i.src = `data:image/png;base64,${data}`;
+    await i.decode();
+    return [i.naturalWidth, i.naturalHeight];
+  }, img.data);
+  check("agent: ...at the width asked for", size[0] === 800 && size[1] > 50, String(size));
+  if (shots) writeFileSync(`${shots}/agent-screenshot.png`, Buffer.from(img.data, "base64"));
+  const sim = text(await U("agentCall", "simulate", { events: ["eSwitch"] }));
+  check("agent: simulate runs the editor's machine", /active: On/.test(sim), sim);
+
+  await page.click("#panel-tab-settings");
+  check(
+    "Settings › Agents: off, and only for the desktop app in a browser",
+    (await page.locator("input.agents-enabled").isChecked()) === false &&
+      (await page.locator("input.agents-enabled").isDisabled()) &&
+      /Desktop app only/.test(await page.locator(".agents-state").textContent()),
+  );
+  await U(
+    "closeTab",
+    (await U("tabs")).findIndex((t) => t.active),
+    true,
+  );
+}
+
 check("no page errors", errors.length === 0, errors.join("\n"));
 console.log(`${pass} passed, ${fail} failed`);
 await browser.close();

@@ -304,6 +304,40 @@ export function onSystemAppearance(cb: (dark: boolean) => void): void {
   }
 }
 
+// ---------------------------------------------------------------- AI agents
+
+/** A request from an agent (through `ufsm mcp` and the shell's control channel). */
+export interface AgentRequest {
+  rid: number;
+  method: string;
+  params: unknown;
+}
+
+/**
+ * The shell's agent control channel (agents.rs): listening on 127.0.0.1 with a token while Settings › Agents is on,
+ * forwarding each request to `onRequest`; the answer goes back with `reply`. Desktop only.
+ */
+export const agentChannel = {
+  available: inTauri,
+  start: (): Promise<{ port: number; folder: string }> => invoke("agents_start"),
+  stop: (): Promise<void> => invoke("agents_stop"),
+  onRequest: async (handler: (req: AgentRequest) => void): Promise<void> => {
+    if (!inTauri) return;
+    const { listen } = await import("@tauri-apps/api/event");
+    await listen<AgentRequest>("agent-request", (e) => handler(e.payload));
+  },
+  reply: (rid: number, answer: { result: unknown } | { error: string }): Promise<void> =>
+    invoke(
+      "agents_reply",
+      "error" in answer ? { rid, error: answer.error } : { rid, result: JSON.stringify(answer.result) },
+    ),
+};
+
+/** Read a model an agent named by path (the shell added it to the fs scope when it forwarded the request). */
+export async function readModelPath(path: string): Promise<OpenedFile> {
+  return { path, name: baseName(path), text: await readTextFile(path) };
+}
+
 // ---------------------------------------------------------------- updates
 
 /**
