@@ -34,6 +34,7 @@ import {
 } from "@ufsm/core";
 import { locate, locationText, sheets } from "@ufsm/core/diagram";
 import { flatten, lowerToIr, printIr, hex32 } from "@ufsm/core/pipeline";
+import { runExport } from "./export";
 import { runMcp } from "./mcp/index";
 
 const USAGE = `ufsm ${UFSM_VERSION}
@@ -74,7 +75,10 @@ Usage:
          [--class-name C] [--signal-queue n] [--max-microsteps n] [--debug-info] [--trace]
                                          Generate <Class>.cs (overrides targets.csharp, options; docs/backend-csharp.md)
   ufsm schema [-o file]                  The JSON Schema of format v1 (stdout without -o)
-  ufsm mcp [--in model.ufsm]             MCP server on stdio for AI agents (docs/mcp.md)
+  ufsm export <model.ufsm> [-o out.svg|out.png] [--sheet n] [--frame] [--width px]
+                                         Draw a sheet as the editor exports it (default <model>.svg)
+  ufsm mcp [--headless | --connect port] [--in model.ufsm]
+                                         MCP server on stdio for AI agents (docs/mcp.md)
   ufsm --version
 
 All commands accept v0 (legacy) and v1 files; v0 files are converted in memory.`;
@@ -446,11 +450,14 @@ ${USAGE}`);
 }
 
 const args = process.argv.slice(2);
-if (args[0] === "mcp")
-  runMcp(args.slice(1)).then(
+// the commands that run asynchronously
+const ASYNC: Record<string, (argv: string[]) => Promise<number>> = { mcp: runMcp, export: runExport };
+const run = args[0] !== undefined ? ASYNC[args[0]] : undefined;
+if (run)
+  run(args.slice(1)).then(
     (code) => (process.exitCode = code),
     (e: unknown) => {
-      console.error(`ufsm mcp: ${e instanceof Error ? e.message : String(e)}`);
+      console.error(`ufsm ${args[0]}: ${e instanceof Error ? e.message : String(e)}`);
       process.exitCode = 1;
     },
   );

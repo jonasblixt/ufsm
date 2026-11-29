@@ -14,6 +14,8 @@ import { parseArgs } from "node:util";
 import { isAbsolute, resolve } from "node:path";
 import type { ToolResult } from "@ufsm/core/agent";
 import { EditorLink, LinkError, editorEndpoint } from "./bridge";
+import { basename } from "node:path";
+import { machinePng } from "../render/index";
 import { HeadlessHost } from "./headless";
 import { hostRunner, serve, type ToolRunner } from "./server";
 
@@ -52,6 +54,11 @@ export async function runMcp(argv: string[]): Promise<number> {
   });
   const cwd = process.env["INIT_CWD"] ?? process.cwd();
   const headless = new HeadlessHost(cwd);
+  // screenshots without the editor: the same drawing, rasterized here
+  headless.render = (doc, opts) => {
+    const path = headless.current()?.path;
+    return machinePng(doc, { ...opts, ...(path ? { fileName: basename(path) } : {}) });
+  };
   const local = hostRunner(headless);
   const only = values.headless ? "headless" : values.connect !== undefined ? "editor" : "auto";
   const port = values.connect !== undefined ? Number(values.connect) : undefined;

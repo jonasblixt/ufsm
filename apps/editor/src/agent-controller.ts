@@ -14,9 +14,9 @@ import {
   type AgentMachine,
   type Picture,
   type ScreenshotOptions,
+  screenshotSheet,
   type ToolResult,
 } from "@ufsm/core/agent";
-import { sheetOfRegion, sheetOfVertex, sheets } from "@ufsm/core/diagram";
 import { newDocument } from "@ufsm/core/edit";
 import type { App } from "./app";
 import { exportTheme, sheetSvg } from "./export-svg";
@@ -191,27 +191,9 @@ export function createAgentController(app: App): AgentController {
   };
 }
 
-/** The sheet an agent asked for: a number, the sheet showing an element, or the one shown. */
-function sheetFor(d: DocSession, opts: ScreenshotOptions) {
-  const index = d.index;
-  if (opts.element) {
-    if (index.vertices.has(opts.element)) return sheetOfVertex(index, opts.element);
-    const r = index.regions.get(opts.element)?.region;
-    if (r) return sheetOfRegion(index, r);
-    const t = index.transitions.get(opts.element);
-    if (t) return sheetOfVertex(index, t.from);
-  }
-  if (opts.sheet !== undefined) {
-    const s = sheets(index)[opts.sheet - 1];
-    if (!s) throw new Error(`there is no sheet ${opts.sheet} (the machine has ${sheets(index).length})`);
-    return s.region;
-  }
-  return d.sheet;
-}
-
 /** A sheet as PNG: the File › Export SVG drawing (the theme's light colors), rasterized in the webview. */
 async function screenshot(app: App, d: DocSession, opts: ScreenshotOptions): Promise<Picture> {
-  const svg = sheetSvg(d.index, sheetFor(d, opts), {
+  const svg = sheetSvg(d.index, screenshotSheet(d.index, opts, d.sheet), {
     frame: opts.frame === true,
     theme: exportTheme(app.settings.settings.theme),
     measure: canvasSvgMeasure(),

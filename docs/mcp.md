@@ -34,7 +34,7 @@ lines to stdout, which carries the protocol.
   path become files the editor may save again, as if you had picked them in a dialog. Generated code goes only into
   the model's folder or below it.
 - **Headless**: without a listening editor, the machine lives in the server until `save`. Undo keeps the last 100
-  changes.
+  changes. `screenshot` works here too (see below), so an agent on a machine without a screen gets the same picture.
 
 `ufsm mcp` picks the mode by itself. It uses the editor when the editor listens. A headless session moves to an editor
 that starts later, but only while nothing was opened or made headless. Once it has used the editor it stays with it: if
@@ -51,7 +51,7 @@ never uses the editor, and `--connect PORT` uses only the editor.
 | `batch` | Runs edit commands as one undo step, all or nothing. The reply lists what each step did and the findings the batch added. `dry_run` keeps nothing. |
 | `call_command` | One edit command. |
 | `simulate` | Runs the reference interpreter: reset, then events, printing every exit, enter, transition, call, signal and timer, and the active states. |
-| `screenshot` | A PNG of a sheet, as File › Export SVG draws it (the editor; headless is planned). |
+| `screenshot` | A PNG of a sheet, as File › Export SVG draws it: in the editor's webview, or headless by the same renderer and resvg with bundled fonts. |
 | `undo`, `redo` | One change (a batch is one change). |
 | `new_machine`, `open`, `save` | Files. Save writes canonical v1, and a converted v0 file must be saved under a new name. |
 | `generate` | Code for the machine's target or a given one, into `out`, else the target's configured folder, else the model's folder. It never replaces a file uFSM did not generate. `preview` returns the code instead. |
@@ -101,6 +101,12 @@ connection.
   headless session (`packages/cli/src/mcp/headless.ts`) is one host, and the editor (`agent-controller.ts`) the other.
   So the two modes answer alike, and an edit in the editor is one Immer undo step like any other. In the editor,
   `screenshot` rasterizes the File › Export SVG drawing in the webview.
+- Headless, the CLI draws with the editor's own renderer through `@ufsm/editor/drawing` (export-svg, svg, render,
+  theme: no DOM, Tauri or Preact; a boundary test checks what it reaches) and rasterizes with
+  [resvg](https://github.com/linebender/resvg) compiled to WebAssembly (`@resvg/resvg-wasm`, MPL-2.0). resvg sees no
+  system fonts, so DejaVu Sans and DejaVu Sans Mono ship with the CLI (`dejavu-fonts-ttf`, Bitstream Vera licence),
+  and text is measured from those fonts' own advance widths (`packages/cli/src/render/font-metrics.ts`), so labels
+  fit what is drawn. The same drawing is `ufsm export <model> -o sheet.png` (or `.svg`, `--sheet n`, `--frame`).
 - The server (`packages/cli/src/mcp/server.ts`) speaks JSON-RPC 2.0 over stdio, one message per line, protocol
   revisions 2025-06-18, 2025-03-26 and 2024-11-05. Requests are handled one at a time, in order. Tool failures are
   results with `isError`, and protocol errors are JSON-RPC errors.

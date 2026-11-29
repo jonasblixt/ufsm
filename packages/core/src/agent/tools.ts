@@ -11,8 +11,10 @@
  * protocol around them.
  */
 import Type, { type TSchema } from "typebox";
-import type { Id, UfsmDocument } from "../format/model";
-import { indexV1 } from "../model/doc-index";
+import type { Id, Region, UfsmDocument } from "../format/model";
+import { indexV1, type DocIndex } from "../model/doc-index";
+import { sheetOfRegion, sheetOfVertex } from "../diagram/geometry";
+import { sheets } from "../diagram/sheet";
 import { checkV1 } from "../check/index";
 import type { Diagnostic } from "../check/diagnostic";
 import { CODE_TARGETS, isCodeTarget, selectedTarget, targetOut } from "../format/options";
@@ -82,6 +84,28 @@ export interface AgentHost {
   selection?(): Id[];
   /** A picture of a sheet, when the host can draw one. */
   screenshot?(opts: ScreenshotOptions): Promise<Picture>;
+}
+
+/**
+ * The sheet a screenshot shows: the one drawing `element`, sheet number `sheet`, or `shown` (the sheet on screen in
+ * the editor; the root sheet headless). Throws for a sheet number that does not exist.
+ */
+export function screenshotSheet(index: DocIndex, opts: ScreenshotOptions, shown?: Region): Region {
+  const e = opts.element;
+  if (e !== undefined) {
+    if (index.vertices.has(e)) return sheetOfVertex(index, e);
+    const r = index.regions.get(e)?.region;
+    if (r) return sheetOfRegion(index, r);
+    const t = index.transitions.get(e);
+    if (t) return sheetOfVertex(index, t.from);
+  }
+  if (opts.sheet !== undefined) {
+    const all = sheets(index);
+    const s = all[opts.sheet - 1];
+    if (!s) throw new AgentError(`there is no sheet ${opts.sheet} (the machine has ${all.length})`);
+    return s.region;
+  }
+  return shown ?? index.doc.machine.root;
 }
 
 // ---------------------------------------------------------------- results
