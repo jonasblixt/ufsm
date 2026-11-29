@@ -34,6 +34,7 @@ import {
 } from "@ufsm/core";
 import { locate, locationText, sheets } from "@ufsm/core/diagram";
 import { flatten, lowerToIr, printIr, hex32 } from "@ufsm/core/pipeline";
+import { runMcp } from "./mcp/index";
 
 const USAGE = `ufsm ${UFSM_VERSION}
 
@@ -73,6 +74,7 @@ Usage:
          [--class-name C] [--signal-queue n] [--max-microsteps n] [--debug-info] [--trace]
                                          Generate <Class>.cs (overrides targets.csharp, options; docs/backend-csharp.md)
   ufsm schema [-o file]                  The JSON Schema of format v1 (stdout without -o)
+  ufsm mcp [--in model.ufsm]             MCP server on stdio for AI agents (docs/mcp.md)
   ufsm --version
 
 All commands accept v0 (legacy) and v1 files; v0 files are converted in memory.`;
@@ -443,18 +445,28 @@ ${USAGE}`);
   }
 }
 
-try {
-  process.exitCode = main(process.argv.slice(2));
-} catch (e) {
-  if (
-    e instanceof UfsmFormatError ||
-    e instanceof MachineError ||
-    e instanceof CodegenError ||
-    (e as NodeJS.ErrnoException).code === "ENOENT"
-  ) {
-    console.error(`ufsm: ${(e as Error).message}`);
-    process.exitCode = e instanceof CodegenError ? 2 : 1;
-  } else {
-    throw e;
+const args = process.argv.slice(2);
+if (args[0] === "mcp")
+  runMcp(args.slice(1)).then(
+    (code) => (process.exitCode = code),
+    (e: unknown) => {
+      console.error(`ufsm mcp: ${e instanceof Error ? e.message : String(e)}`);
+      process.exitCode = 1;
+    },
+  );
+else
+  try {
+    process.exitCode = main(args);
+  } catch (e) {
+    if (
+      e instanceof UfsmFormatError ||
+      e instanceof MachineError ||
+      e instanceof CodegenError ||
+      (e as NodeJS.ErrnoException).code === "ENOENT"
+    ) {
+      console.error(`ufsm: ${(e as Error).message}`);
+      process.exitCode = e instanceof CodegenError ? 2 : 1;
+    } else {
+      throw e;
+    }
   }
-}

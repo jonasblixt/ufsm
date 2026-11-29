@@ -1,0 +1,111 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Jonas Blixt <jonas@blxt.se>
+
+/**
+ * `ufsm mcp [--headless | --connect PORT] [--in model.ufsm]`: the MCP server on stdio.
+ *
+ * Auto (the default): the editor when it listens for agents (Settings › Agents), else headless. A headless session
+ * moves to an editor that starts later, but only while nothing was done headless (no machine opened or made), so no
+ * work is left behind in the server. Once on the editor it stays there: when the editor goes away, calls fail with a
+ * message saying so, and the next call after it is back reconnects. `--headless` never uses the editor, `--connect`
+ * only the editor (the token from UFSM_CONTROL_TOKEN or the editor's token file).
+ */
+import { parseArgs } from "node:util";
+import { isAbsolute, resolve } from "node:path";
+import type { ToolResult } from "@ufsm/core/agent";
+import { EditorLink, LinkError, editorEndpoint } from "./bridge";
+import { HeadlessHost } from "./headless";
+import { hostRunner, serve, type ToolRunner } from "./server";
+
+/** Tools whose `path` names a file: made absolute here, as the editor resolves nothing against this process's folder. */
+const PATH_TOOLS = new Set(["open", "save"]);
+
+/** Tool calls forwarded to the editor. */
+function editorRunner(link: EditorLink, cwd: string): ToolRunner {
+  return {
+    call: async (name, args) => {
+      const a = { ...args };
+      if (PATH_TOOLS.has(name) && typeof a["path"] === "string" && !isAbsolute(a["path"]))
+        a["path"] = resolve(cwd, a["path"]);
+      try {
+        return (await link.call("tools/call", { name, arguments: a })) as ToolResult;
+      } catch (e) {
+        if (!(e instanceof LinkError)) throw e;
+        return {
+          content: [
+            {
+              type: "text",
+              text: `${e.message}. Inspect the machine before sending a change again: it may or may not have been applied.`,
+            },
+          ],
+          isError: true,
+        };
+      }
+    },
+  };
+}
+
+export async function runMcp(argv: string[]): Promise<number> {
+  const { values } = parseArgs({
+    args: argv,
+    options: { in: { type: "string" }, headless: { type: "boolean" }, connect: { type: "string" } },
+  });
+  const cwd = process.env["INIT_CWD"] ?? process.cwd();
+  const headless = new HeadlessHost(cwd);
+  const local = hostRunner(headless);
+  const only = values.headless ? "headless" : values.connect !== undefined ? "editor" : "auto";
+  const port = values.connect !== undefined ? Number(values.connect) : undefined;
+  if (port !== undefined && (!Number.isInteger(port) || port <= 0))
+    throw new Error(`--connect: not a port: ${values.connect}`);
+
+  let link: EditorLink | undefined;
+  let linked = false;
+  const tryLink = async (): Promise<EditorLink | undefined> => {
+    const ep = editorEndpoint(process.env, port);
+    if (!ep) return undefined;
+    try {
+      link = await EditorLink.connect(ep);
+      linked = true;
+      process.stderr.write(`ufsm mcp: working in the uFSM editor ${link.version} at 127.0.0.1:${ep.port}\n`);
+      return link;
+    } catch (e) {
+      if (only === "editor" || linked) throw e;
+      return undefined;
+    }
+  };
+
+  if (only !== "headless") await tryLink().catch(() => undefined);
+  if (values.in) {
+    if (link) await editorRunner(link, cwd).call("open", { path: resolve(cwd, values.in) });
+    else await headless.open(resolve(cwd, values.in));
+  }
+
+  const runner = async (): Promise<ToolRunner> => {
+    if (only === "headless") return local;
+    if (link && !link.closed) return editorRunner(link, cwd);
+    if (only === "editor" || linked) {
+      const l = await tryLink().catch((e: unknown) => {
+        throw new Error(
+          `${e instanceof Error ? e.message : String(e)}. Start the uFSM editor and turn on Settings › Agents.`,
+        );
+      });
+      if (!l) throw new Error("no uFSM editor is listening: start it and turn on Settings › Agents");
+      return editorRunner(l, cwd);
+    }
+    // headless so far: move to an editor that started meanwhile, as long as nothing was done here
+    if (headless.untouched) {
+      const l = await tryLink();
+      if (l) return editorRunner(l, cwd);
+    }
+    return local;
+  };
+
+  const modeNote = link
+    ? "Mode: the uFSM editor. Every change appears in the user's open machine as one undo step; inspect_machine shows what they have selected."
+    : only === "editor"
+      ? "Mode: the uFSM editor, which is not listening yet (Settings › Agents)."
+      : "Mode: headless (no editor window; the machine lives in this server until saved). If the user starts the editor with Settings › Agents on before anything is opened here, the next call works there instead.";
+  await serve({ runner, input: process.stdin, output: process.stdout, modeNote });
+  link?.close();
+  return 0;
+}
