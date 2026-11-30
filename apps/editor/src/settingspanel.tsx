@@ -54,6 +54,8 @@ export interface AgentProps {
   available: boolean;
   listening: boolean;
   port: number | undefined;
+  /** Agents connected now. */
+  clients: number;
   /** Why listening failed. */
   error: string | undefined;
   onAgents(on: boolean): void;
@@ -66,7 +68,7 @@ function AgentsSection({ on, ...a }: AgentProps & { on: boolean }) {
     : a.error
       ? `could not listen: ${a.error}`
       : a.listening
-        ? `listening on 127.0.0.1:${a.port ?? "?"}`
+        ? `listening on 127.0.0.1:${a.port ?? "?"}${a.clients > 0 ? `, ${a.clients} agent${a.clients === 1 ? "" : "s"} connected` : ""}`
         : on
           ? "starting…"
           : "off";

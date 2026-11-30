@@ -103,6 +103,28 @@ describe("editor undo history", () => {
     assert.ok(!h.canUndo);
   });
 
+  it("an edit whose recipe throws changes nothing and leaves no edit open", () => {
+    const doc = load();
+    const id = firstState(doc);
+    const h = new History(doc);
+    assert.throws(
+      () =>
+        h.edit((d) => {
+          moveVertices(d, [id], 50, 0, id);
+          throw new Error("step 2 failed");
+        }),
+      /step 2 failed/,
+    );
+    assert.equal(h.current, doc, "the document as it was");
+    assert.ok(!h.editing, "no edit left open");
+    assert.ok(!h.canUndo);
+    assert.ok(
+      h.edit((d) => void moveVertices(d, [id], 50, 0, id)),
+      "the next edit works",
+    );
+    assert.ok(h.canUndo);
+  });
+
   it("drops the redo steps when a new edit is made", () => {
     const doc = load();
     const id = firstState(doc);

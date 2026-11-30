@@ -832,7 +832,7 @@
         "from": { "side": "bottom", "offset": 150 },
         "to": { "side": "bottom", "offset": 20 },
         "via": [[1480, 1546], [602, 1546]],
-        "label": { "x": 800, "y": 1500, "w": 758 }
+        "label": { "x": 800, "y": 1520, "w": 758 }
       },
       "t14": {
         "from": { "side": "bottom", "offset": 134 },
@@ -873,7 +873,7 @@
       "t20": {
         "from": { "side": "right", "offset": 18 },
         "to": { "side": "left", "offset": 18 },
-        "label": { "x": 540, "y": 109, "w": 130 }
+        "label": { "x": 540, "y": 109, "w": 90 }
       },
       "t39": {
         "route": "s",

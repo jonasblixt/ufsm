@@ -818,6 +818,29 @@ body {
   display: none;
 }
 
+/* An AI agent is connected (Settings › Agents): a quiet marker, as the problems count. */
+.statusbar .agents-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font: inherit;
+  padding: 1px 8px;
+  color: var(--aqua);
+  white-space: nowrap;
+  background: none;
+  border: 1px solid transparent;
+  border-radius: 3px;
+  cursor: pointer;
+}
+
+.statusbar .agents-status:hover {
+  background: var(--bg1);
+}
+
+.agents-status[hidden] {
+  display: none;
+}
+
 /* ================================================================ left sidebar: tools above the explorer */
 
 .palette {

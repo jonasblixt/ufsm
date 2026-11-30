@@ -3756,6 +3756,36 @@ await page.evaluate(() => localStorage.removeItem("ufsm.searchRecent"));
     true,
   );
 }
+// ---------------------------------------------------------------- Edit › Tidy Up
+// Automatic layout of the sheet shown (core's layoutRegion), as one undo step; it changes the drawing only.
+{
+  await U("load", readFileSync(join(repo, "examples/dimmer.ufsm"), "utf8"), "tidy.ufsm");
+  const before = JSON.parse(await U("serialize"));
+  await page.click(".menu-label >> text=Edit");
+  await page.click('.menu-item:has-text("Tidy Up")');
+  const after = JSON.parse(await U("serialize"));
+  check(
+    "Edit › Tidy Up lays out the sheet: the drawing changes, the machine does not",
+    JSON.stringify(after.machine) === JSON.stringify(before.machine) &&
+      JSON.stringify(after.diagram) !== JSON.stringify(before.diagram),
+  );
+  check(
+    "...without errors or overlapping labels",
+    (await U("problems")).every((p) => p.severity !== "error" && p.code !== "label-overlap"),
+    JSON.stringify(await U("problems")),
+  );
+  await U("undo");
+  check(
+    "...as one undo step",
+    JSON.stringify(JSON.parse(await U("serialize")).diagram) === JSON.stringify(before.diagram),
+  );
+  await U(
+    "closeTab",
+    (await U("tabs")).findIndex((t) => t.active),
+    true,
+  );
+}
+
 // ---------------------------------------------------------------- AI agents
 // The tools `ufsm mcp` forwards through the shell run on the editor's agent host; window.ufsm.agentCall calls them
 // the same way without the channel (the browser build cannot listen).
@@ -3785,6 +3815,12 @@ await page.evaluate(() => localStorage.removeItem("ufsm.searchRecent"));
     text(built),
   );
   check("agent: ...reports the findings after it", /problems now: 0 errors, 0 warnings/.test(text(built)), text(built));
+  const madeIds = [...doc.machine.root.states.map((s) => s.id), ...doc.machine.transitions.map((t) => t.id)].sort();
+  check(
+    "agent: ...and selects what it created, so the user sees it",
+    JSON.stringify((await U("selectedIds")).sort()) === JSON.stringify(madeIds),
+    `${await U("selectedIds")} vs ${madeIds}`,
+  );
   check("agent: ...and the status line says what the agent did", /Agent: batch of 6 commands/.test(await U("status")));
   await U("undo");
   check("agent: a batch is one undo step", JSON.parse(await U("serialize")).machine.root.states.length === 0);
@@ -3803,7 +3839,23 @@ await page.evaluate(() => localStorage.removeItem("ufsm.searchRecent"));
     text(bad),
   );
   check("agent: ...and the status line says it failed", /Agent: batch of 2 commands failed/.test(await U("status")));
+  check("agent: ...and leaves the history usable (undo still offered)", (await U("canUndo")) === true);
   const off = JSON.parse(await U("serialize")).machine.root.states.find((s) => s.name === "Off").id;
+  await U("select", []);
+  const renamed = await U("agentCall", "call_command", {
+    id: "state.set",
+    params: { state: "Off", entry: ["lamp_off", "dim"] },
+  });
+  check(
+    "agent: a change to an existing state selects that state",
+    !renamed.isError && JSON.stringify(await U("selectedIds")) === JSON.stringify([off]),
+    renamed.isError ? text(renamed) : String(await U("selectedIds")),
+  );
+  await U("undo");
+  check(
+    "agent: no marker in the status bar without a connected agent",
+    await page.locator("#agents-status").isHidden(),
+  );
   await U("select", [off]);
   const seen = text(await U("agentCall", "inspect_machine"));
   check(
@@ -3828,6 +3880,228 @@ await page.evaluate(() => localStorage.removeItem("ufsm.searchRecent"));
   if (shots) writeFileSync(`${shots}/agent-screenshot.png`, Buffer.from(img.data, "base64"));
   const sim = text(await U("agentCall", "simulate", { events: ["eSwitch"] }));
   check("agent: simulate runs the editor's machine", /active: On/.test(sim), sim);
+
+  // A save over a file open in another tab. The browser build keeps no paths, so the controller runs here on a small
+  // workspace whose tabs have paths (bundled on its own, with the same stubs); its files only record the save.
+  await build({
+    stdin: {
+      contents: `import { createAgentController } from ${JSON.stringify(join(repo, "apps/editor/src/agent-controller.ts"))};
+        window.agentSave = async (tabs, target) => {
+          const saved = [];
+          const sessions = tabs.map((path, i) => ({
+            path,
+            fileName: path ? path.split(/[\\\\/]/).pop() : "m" + i + ".ufsm",
+            history: { current: {} },
+            dirty: false,
+          }));
+          const ws = { sessions, active: sessions[0], say: () => {}, changed: () => {} };
+          const app = { ws, files: { saveTo: async (p) => (saved.push(p ?? sessions[0].path), p ?? sessions[0].path) } };
+          const r = await createAgentController(app).run("save", target === undefined ? {} : { path: target });
+          return { isError: r.isError === true, text: r.content[0].text, saved };
+        };`,
+      resolveDir: here,
+      loader: "js",
+    },
+    bundle: true,
+    format: "esm",
+    outfile: join(web, "agent-save.js"),
+    plugins: [stub, core],
+    nodePaths: [join(repo, "node_modules")],
+    logLevel: "warning",
+  });
+  await page.addScriptTag({ url: "/agent-save.js", type: "module" });
+  await page.waitForFunction(() => typeof window.agentSave === "function");
+  const tabsWith = ["C:\\work\\a.ufsm", "C:\\work\\Lamp.ufsm"];
+  const over = await page.evaluate(([t]) => window.agentSave(t, "c:/work/./lamp.UFSM"), [tabsWith]);
+  check(
+    "agent: save refuses a path open in another tab (any case and separators on Windows)",
+    over.isError && /open in another tab of the editor \(Lamp\.ufsm\)/.test(over.text) && over.saved.length === 0,
+    JSON.stringify(over),
+  );
+  const own = await page.evaluate(([t]) => window.agentSave(t, "C:/work/a.ufsm"), [tabsWith]);
+  check(
+    "agent: ...but saves the active machine to its own file",
+    !own.isError && own.saved[0] === "C:/work/a.ufsm",
+    JSON.stringify(own),
+  );
+  const plain = await page.evaluate(([t]) => window.agentSave(t, undefined), [tabsWith]);
+  const elsewhere = await page.evaluate(([t]) => window.agentSave(t, "C:/work/b.ufsm"), [tabsWith]);
+  check(
+    "agent: ...where it came from, and to a file no tab has",
+    !plain.isError && !elsewhere.isError && elsewhere.saved[0] === "C:/work/b.ufsm",
+    JSON.stringify([plain, elsewhere]),
+  );
+  const unix = await page.evaluate(() => window.agentSave(["/home/u/a.ufsm", "/home/u/B.ufsm"], "/home/u/b.ufsm"));
+  check("agent: ...and paths differing in case are different files elsewhere", !unix.isError, JSON.stringify(unix));
+
+  // The desktop app's files and channel: the controller and the real files.ts on a workspace of their own, bundled
+  // with a fake Tauri (a file system in memory, the shell's agents_start/agents_stop, events that take a while to be
+  // listened to). The bundle sees itself in Tauri while it loads; the editor's own bundle keeps its browser build.
+  const fake = {
+    name: "fake-tauri",
+    setup(b) {
+      b.onResolve({ filter: /^@tauri-apps\// }, (a) => ({ path: a.path, namespace: "fake" }));
+      b.onLoad({ filter: /.*/, namespace: "fake" }, () => ({
+        contents: `const t = () => window.fakeTauri;
+          export const invoke = (cmd, args) => t().invoke(cmd, args);
+          export const listen = (event, handler) => t().listen(event, handler);
+          export const readTextFile = (p) => t().read(p);
+          export const writeTextFile = (p, s) => t().write(p, s);
+          export const open = async () => null; export const save = async () => null; export const ask = async () => false;
+          export const getCurrentWindow = () => ({ setTitle: async () => {} });
+          export class Channel { onmessage = () => {}; }
+          export default {};`,
+        loader: "js",
+      }));
+    },
+  };
+  await build({
+    stdin: {
+      contents: `import { createAgentController } from ${JSON.stringify(join(repo, "apps/editor/src/agent-controller.ts"))};
+        import { createFiles } from ${JSON.stringify(join(repo, "apps/editor/src/files.ts"))};
+        import { Workspace } from ${JSON.stringify(join(repo, "apps/editor/src/workspace.ts"))};
+        import { serializeV1 } from "@ufsm/core";
+        import { newDocument } from "@ufsm/core/edit";
+        // files by a Windows-like name: any case, either separator
+        const files = new Map(), writes = [], shell = { running: false, calls: [] };
+        const fsKey = (p) => p.toLowerCase().split("\\\\").join("/").split("/./").join("/");
+        const fs = { has: (p) => files.has(fsKey(p)), get: (p) => files.get(fsKey(p)), set: (p, s) => files.set(fsKey(p), s) };
+        window.fakeTauri = {
+          listenDelay: 0,
+          async invoke(cmd, args) {
+            if (cmd === "open_recent") return this.read(args.path);
+            shell.calls.push(cmd);
+            if (cmd === "agents_start") { shell.running = true; return { port: 27870, folder: "control", clients: 0 }; }
+            if (cmd === "agents_stop") { shell.running = false; return null; }
+            if (cmd === "add_recent") return [];
+            throw new Error("no " + cmd);
+          },
+          async listen() {
+            await new Promise((r) => setTimeout(r, this.listenDelay));
+            return () => {};
+          },
+          async read(p) {
+            if (!fs.has(p)) throw new Error("not found: " + p);
+            return fs.get(p);
+          },
+          async write(p, s) { writes.push(p); fs.set(p, s); },
+        };
+        const make = () => {
+          const ws = new Workspace();
+          const app = {
+            ws,
+            shell: { setStatus: (s) => ws.say(s) },
+            canvas: { fit: () => {} },
+            nav: { showSheet: () => {}, revealVertex: () => {}, onTreeRegion: () => {} },
+            tools: {},
+            textEdit: { active: false },
+            settings: { settings: { exportFrame: false } },
+          };
+          app.files = createFiles(app);
+          return { ws, app, agent: createAgentController(app) };
+        };
+        const text = (r) => r.content.find((c) => c.type === "text")?.text ?? "";
+        window.agentDesktop = async () => {
+          const out = {};
+          const empty = document.getElementById("explorer-empty").hidden;
+          const { ws, app, agent } = make();
+          fs.set("C:\\\\Users\\\\jonas\\\\m.ufsm", serializeV1(newDocument("m")));
+          fs.set("C:\\\\x\\\\sheet.svg", "<svg/>");
+          const user = await app.files.openPath("C:\\\\Users\\\\jonas\\\\m.ufsm");
+          const again = await agent.run("open", { path: "c:/users/jonas/./m.ufsm" });
+          out.reopen = { isError: again.isError === true, text: text(again), tabs: ws.sessions.length, same: ws.active === user };
+          await app.files.openRecent("C:/USERS/jonas/m.ufsm");
+          out.recentTabs = ws.sessions.length;
+          const svgSave = await agent.run("save", { path: "C:\\\\x\\\\sheet.svg" });
+          out.svgSave = { isError: svgSave.isError === true, text: text(svgSave), svg: fs.get("C:\\\\x\\\\sheet.svg"), writes: writes.length };
+          const svgOpen = await agent.run("open", { path: "C:\\\\x\\\\sheet.svg" });
+          out.svgOpen = { isError: svgOpen.isError === true, text: text(svgOpen), tabs: ws.sessions.length };
+          // a second tab on the same file (as after the user's Save As onto it): a plain save from it is refused too
+          await agent.run("new_machine", { name: "n" });
+          ws.active.path = "C:/Users/JONAS/m.ufsm";
+          const plain = await agent.run("save", {});
+          out.plain = { isError: plain.isError === true, text: text(plain), writes: writes.length };
+          user.path = "C:\\\\Users\\\\jonas\\\\other.ufsm";
+          const free = await agent.run("save", {});
+          out.free = { isError: free.isError === true, text: text(free), writes: [...writes] };
+          for (const d of [...ws.sessions]) await app.files.closeDoc(d, true);
+          document.getElementById("explorer-empty").hidden = empty;
+          return out;
+        };
+        // setEnabled calls 'gap' ms apart (0: at once), listening to the shell's events taking 'delay' ms
+        window.agentToggle = async (wishes, delay, gap) => {
+          window.fakeTauri.listenDelay = delay;
+          shell.running = false;
+          shell.calls = [];
+          const { agent } = make();
+          const all = [];
+          for (const on of wishes) {
+            all.push(agent.setEnabled(on));
+            if (gap) await new Promise((r) => setTimeout(r, gap));
+          }
+          await Promise.all(all);
+          return { running: shell.running, listening: agent.listening, calls: shell.calls };
+        };`,
+      resolveDir: here,
+      loader: "js",
+    },
+    bundle: true,
+    format: "esm",
+    banner: { js: "window.__TAURI_INTERNALS__ = {};" },
+    footer: { js: "delete window.__TAURI_INTERNALS__;" },
+    outfile: join(web, "agent-desktop.js"),
+    plugins: [fake, core],
+    nodePaths: [join(repo, "node_modules")],
+    logLevel: "warning",
+  });
+  await page.addScriptTag({ url: "/agent-desktop.js", type: "module" });
+  await page.waitForFunction(() => typeof window.agentDesktop === "function");
+  const desk = await page.evaluate(() => window.agentDesktop());
+  check(
+    "agent: open of a file a tab has, in other case and separators, shows that tab (no second copy)",
+    !desk.reopen.isError && desk.reopen.tabs === 1 && desk.reopen.same,
+    JSON.stringify(desk.reopen),
+  );
+  check("agent: ...as Open Recent does", desk.recentTabs === 1, String(desk.recentTabs));
+  check(
+    "agent: save refuses a path that is not a .ufsm file (an exported SVG stays as it was)",
+    desk.svgSave.isError &&
+      /not a model file/.test(desk.svgSave.text) &&
+      desk.svgSave.svg === "<svg/>" &&
+      desk.svgSave.writes === 0,
+    JSON.stringify(desk.svgSave),
+  );
+  check(
+    "agent: ...and so does open",
+    desk.svgOpen.isError && /not a model file/.test(desk.svgOpen.text) && desk.svgOpen.tabs === 1,
+    JSON.stringify(desk.svgOpen),
+  );
+  check(
+    "agent: a save without a path is refused when another tab has the machine's file",
+    desk.plain.isError &&
+      /open in another tab of the editor \(m\.ufsm\)/.test(desk.plain.text) &&
+      desk.plain.writes === 0,
+    JSON.stringify(desk.plain),
+  );
+  check(
+    "agent: ...and goes through once no other tab has it",
+    !desk.free.isError && desk.free.writes.length === 1 && desk.free.writes[0] === "C:/Users/JONAS/m.ufsm",
+    JSON.stringify(desk.free),
+  );
+  const onOff = await page.evaluate(() => window.agentToggle([true, false], 100, 20));
+  check(
+    "agent: Settings › Agents on, then off while the start is under way, ends stopped",
+    !onOff.running && !onOff.listening && onOff.calls.join() === "agents_start,agents_stop",
+    JSON.stringify(onOff),
+  );
+  const atOnce = await page.evaluate(() => window.agentToggle([true, false], 100, 0));
+  check(
+    "agent: ...on and off at once never starts it",
+    !atOnce.running && !atOnce.listening && !atOnce.calls.includes("agents_start"),
+    JSON.stringify(atOnce),
+  );
+  const onOffOn = await page.evaluate(() => window.agentToggle([true, false, true], 100, 20));
+  check("agent: ...and on, off, on ends listening", onOffOn.running && onOffOn.listening, JSON.stringify(onOffOn));
 
   await page.click("#panel-tab-settings");
   check(

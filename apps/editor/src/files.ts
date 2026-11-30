@@ -23,6 +23,7 @@ import {
   openRecentFile,
   readModelPath,
   recentFiles,
+  samePath,
   saveModelFile,
   saveTextFile,
   type OpenedFile,
@@ -128,10 +129,15 @@ export function createFiles(app: App): Files {
     return d;
   };
 
+  /** The tab that has the file at `path` open, if one has. */
+  const openAt = (path: string): DocSession | undefined =>
+    ws.sessions.find((d) => d.path !== undefined && samePath(d.path, path));
+
   /** Show a file that was read: in a new tab, or the tab that already has it. */
   const showOpened = (file: OpenedFile): DocSession => {
-    // The same file twice would be two diverging copies: show the open one instead.
-    const open = inTauri ? ws.sessions.find((d) => d.path === file.path) : undefined;
+    // The same file twice would be two diverging copies: show the open one instead (C:\m.ufsm and c:/M.ufsm are one
+    // file on Windows; an agent's save compares paths the same way).
+    const open = inTauri ? openAt(file.path) : undefined;
     if (open) {
       ws.activate(open);
       app.shell.setStatus(`${open.fileName} is already open`);
@@ -207,7 +213,7 @@ export function createFiles(app: App): Files {
       }
     },
     openRecent: async (path) => {
-      const open = ws.sessions.find((d) => d.path === path);
+      const open = openAt(path);
       if (open) {
         ws.activate(open);
         return;

@@ -315,16 +315,22 @@ export interface AgentRequest {
 
 /**
  * The shell's agent control channel (agents.rs): listening on 127.0.0.1 with a token while Settings › Agents is on,
- * forwarding each request to `onRequest`; the answer goes back with `reply`. Desktop only.
+ * forwarding each request to `onRequest`; the answer goes back with `reply`. `onClients` hears how many clients are
+ * connected (past the token check) whenever that changes; `start` says how many are connected already. Desktop only.
  */
 export const agentChannel = {
   available: inTauri,
-  start: (): Promise<{ port: number; folder: string }> => invoke("agents_start"),
+  start: (): Promise<{ port: number; folder: string; clients: number }> => invoke("agents_start"),
   stop: (): Promise<void> => invoke("agents_stop"),
   onRequest: async (handler: (req: AgentRequest) => void): Promise<void> => {
     if (!inTauri) return;
     const { listen } = await import("@tauri-apps/api/event");
     await listen<AgentRequest>("agent-request", (e) => handler(e.payload));
+  },
+  onClients: async (handler: (count: number) => void): Promise<void> => {
+    if (!inTauri) return;
+    const { listen } = await import("@tauri-apps/api/event");
+    await listen<number>("agent-clients", (e) => handler(e.payload));
   },
   reply: (rid: number, answer: { result: unknown } | { error: string }): Promise<void> =>
     invoke(
@@ -332,6 +338,32 @@ export const agentChannel = {
       "error" in answer ? { rid, error: answer.error } : { rid, result: JSON.stringify(answer.result) },
     ),
 };
+
+/**
+ * Do two absolute paths name the same file? Separators either way, `.` and `..` resolved, and without regard to case
+ * when either looks like a Windows path (a drive letter or a backslash), as the file system there does. The one
+ * comparison for "is this file open in a tab already" (files.ts) and an agent's save over another tab's file.
+ */
+export function samePath(a: string, b: string): boolean {
+  const windows = /^[A-Za-z]:|\\/.test(a) || /^[A-Za-z]:|\\/.test(b);
+  const norm = (p: string): string => {
+    const out: string[] = [];
+    p.split(/[\\/]+/).forEach((x, i) => {
+      if (x === "." || (x === "" && i > 0)) return;
+      if (x !== "..") out.push(x);
+      else if (out.length > 1) out.pop(); // never above the root
+    });
+    const s = out.join("/");
+    return windows ? s.toLowerCase() : s;
+  };
+  return norm(a) === norm(b);
+}
+
+/**
+ * Is `path` a model file (`.ufsm`, any case)? An agent opens and saves only those: the fs scope also holds every file
+ * the user picked in a dialog this run (an exported SVG, a saved trace), which an agent must not replace or read.
+ */
+export const isModelPath = (path: string): boolean => /\.ufsm$/i.test(path);
 
 /** Read a model an agent named by path (the shell added it to the fs scope when it forwarded the request). */
 export async function readModelPath(path: string): Promise<OpenedFile> {
