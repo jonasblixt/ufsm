@@ -11,3 +11,4 @@ export * from "./commands";
 export * from "./describe";
 export * from "./simulate";
 export * from "./tools";
+export * from "./compare";

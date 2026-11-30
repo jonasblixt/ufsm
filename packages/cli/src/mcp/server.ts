@@ -44,6 +44,22 @@ export interface ServerOptions {
   modeNote?: string;
   /** Diagnostics (default: stderr). */
   log?: (line: string) => void;
+  /** The version in serverInfo (default UFSM_VERSION); from a checkout it names the commit (code-version.ts). */
+  version?: string;
+  /**
+   * Asked after each tool call: a line to append to its reply (that the server runs older code than its checkout), or
+   * undefined. It must be cheap, and say a thing once.
+   */
+  notice?: () => Promise<string | undefined>;
+}
+
+/** `result` with `line` appended to its last text (or as a text block of its own after a picture). */
+export function withNote(result: ToolResult, line: string): ToolResult {
+  const content = [...result.content];
+  const last = content[content.length - 1];
+  if (last?.type === "text") content[content.length - 1] = { type: "text", text: `${last.text}\n\n${line}` };
+  else content.push({ type: "text", text: line });
+  return { ...result, content };
 }
 
 class RpcError extends Error {
@@ -70,6 +86,19 @@ export function serve(opts: ServerOptions): Promise<void> {
   const guarded = (p: Promise<void>): Promise<void> =>
     p.catch((e: unknown) => log(e instanceof Error ? (e.stack ?? e.message) : String(e)));
 
+  const toolCall = async (p: Record<string, unknown>): Promise<ToolResult> => {
+    const name = String(p["name"] ?? "");
+    const args = (p["arguments"] ?? {}) as Record<string, unknown>;
+    if (name === SKILL_TOOL.name) return skillReference(args);
+    if (![...AGENT_TOOLS].some((t) => t.name === name)) throw new RpcError(-32602, `unknown tool '${name}'`);
+    try {
+      return await (await opts.runner()).call(name, args);
+    } catch (e) {
+      // no editor to run it on, the link failed: a tool error the agent can read, not a protocol error
+      return { content: [{ type: "text", text: e instanceof Error ? e.message : String(e) }], isError: true };
+    }
+  };
+
   const handle = async (req: Request): Promise<unknown> => {
     const p = req.params ?? {};
     switch (req.method) {
@@ -78,7 +107,7 @@ export function serve(opts: ServerOptions): Promise<void> {
         return {
           protocolVersion: PROTOCOLS.includes(asked) ? asked : PROTOCOLS[0],
           capabilities: { tools: { listChanged: false }, resources: { listChanged: false } },
-          serverInfo: { name: "ufsm", title: "uFSM", version: UFSM_VERSION },
+          serverInfo: { name: "ufsm", title: "uFSM", version: opts.version ?? UFSM_VERSION },
           instructions: INSTRUCTIONS + (opts.modeNote ? `\n${opts.modeNote}` : ""),
         };
       }
@@ -95,20 +124,9 @@ export function serve(opts: ServerOptions): Promise<void> {
           })),
         };
       case "tools/call": {
-        const name = String(p["name"] ?? "");
-        const args = (p["arguments"] ?? {}) as Record<string, unknown>;
-        if (name === SKILL_TOOL.name) return skillReference(args);
-        if (![...AGENT_TOOLS].some((t) => t.name === name)) throw new RpcError(-32602, `unknown tool '${name}'`);
-        try {
-          return await (await opts.runner()).call(name, args);
-        } catch (e) {
-          // no editor to run it on, the link failed: a tool error the agent can read, not a protocol error
-          const result: ToolResult = {
-            content: [{ type: "text", text: e instanceof Error ? e.message : String(e) }],
-            isError: true,
-          };
-          return result;
-        }
+        const result = await toolCall(p);
+        const note = await opts.notice?.().catch(() => undefined);
+        return note ? withNote(result, note) : result;
       }
       case "resources/list":
         return { resources: listSkillResources() };

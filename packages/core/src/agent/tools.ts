@@ -35,6 +35,8 @@ import { AgentError, resolveVertex } from "./refs";
 import { replayTrace, simulate, simulateTrace, type SimStep } from "./simulate";
 import { formatTrace, parseTrace, type Trace } from "../interp/trace";
 import { UfsmFormatError } from "../format/errors";
+import { loadModel } from "../format/load";
+import { compareDocuments, comparisonText } from "./compare";
 
 // ---------------------------------------------------------------- the host
 
@@ -92,6 +94,19 @@ export interface AgentHost {
    * drawn (declarations); the host picks what it can show. Headless hosts leave it out.
    */
   edited?(ids: Id[]): void;
+  /**
+   * Another version of a model file, as text, for compare: the file at `path` (absolute, or relative to where the host
+   * resolves paths), or with `git` that file (without `path`: the current machine's own file) as it is in that
+   * revision of its git repository. `label` names it in the reply (`HEAD~1:dimmer.ufsm`). Hosts that cannot read files
+   * leave it out; compare then needs `content`.
+   */
+  readVersion?(source: VersionSource): Promise<{ text: string; label: string }>;
+}
+
+/** Which other version of a model compare reads. */
+export interface VersionSource {
+  path?: string;
+  git?: string;
 }
 
 /**
@@ -174,6 +189,30 @@ export const AGENT_TOOLS: readonly ToolDef[] = [
       closed,
     ),
     annotations: { title: "Inspect machine", readOnlyHint: true },
+  },
+  {
+    name: "compare",
+    description:
+      "Compare the open machine with another version of it and list what changed from that version to the open one: model changes first (states, transitions, triggers, guards, actions, internal transitions, timers, declarations, options: these change behaviour or the generated code), then documentation, then drawing changes (paper, vertices moved or resized with old and new box, pinned ends, jogs, labels, route kinds, regions on their own sheet), then a summary saying when only the drawing changed. Use it to learn what the user changed by hand (git \"HEAD\", or path of the saved file), or to make sure a tidying edit kept the behaviour. Give path (a .ufsm file), git (a revision such as HEAD or HEAD~1: the open machine's own file in that revision, or path's with both), or both. Read-only.",
+    inputSchema: Type.Object(
+      {
+        path: opt(Type.String({ description: "a .ufsm file (absolute path)" })),
+        git: opt(
+          Type.String({
+            description:
+              "a git revision (HEAD, HEAD~1, a branch, a commit): the file as committed there (the open machine's file unless path is given)",
+          }),
+        ),
+        content: opt(
+          Type.String({
+            description:
+              "the other version's file contents instead of reading path or git (they then only name it in the reply)",
+          }),
+        ),
+      },
+      closed,
+    ),
+    annotations: { title: "Compare versions", readOnlyHint: true },
   },
   {
     name: "find_commands",
@@ -460,6 +499,26 @@ async function dispatch(host: AgentHost, name: string, a: Args): Promise<ToolRes
         }) + `\nmode: ${host.mode === "app" ? "the uFSM editor (the user sees every change)" : "headless"}`,
       );
     }
+    case "compare": {
+      if (!cur) return fail(NO_MACHINE);
+      const path = typeof a["path"] === "string" ? a["path"] : undefined;
+      const git = typeof a["git"] === "string" ? a["git"] : undefined;
+      const source: VersionSource = { ...(path !== undefined ? { path } : {}), ...(git !== undefined ? { git } : {}) };
+      let other: { text: string; label: string };
+      if (typeof a["content"] === "string") other = { text: a["content"], label: versionLabel(source) };
+      else if (path === undefined && git === undefined)
+        return fail("compare needs path (a .ufsm file), git (a revision such as HEAD~1) or both");
+      else if (!host.readVersion) return fail("this session cannot read other versions of a file: give content");
+      else other = await host.readVersion(source);
+      let before: UfsmDocument;
+      try {
+        before = loadModel(other.text).doc;
+      } catch (e) {
+        if (!(e instanceof UfsmFormatError)) throw e;
+        return fail(`${other.label} is not a model this version of uFSM reads: ${e.message}`);
+      }
+      return text(comparisonText(compareDocuments(before, cur.doc), other.label));
+    }
     case "find_commands": {
       const list = findCommands(
         String(a["query"] ?? ""),
@@ -582,6 +641,12 @@ async function dispatch(host: AgentHost, name: string, a: Args): Promise<ToolRes
     }
   }
   return fail(`unknown tool '${name}'`);
+}
+
+/** How compare names a version it was handed as content. */
+function versionLabel(s: VersionSource): string {
+  if (s.git !== undefined) return `${s.git}:${s.path ?? "the machine's file"}`;
+  return s.path ?? "the given version";
 }
 
 function resolveVertexOrId(doc: UfsmDocument, ref: string): Id {

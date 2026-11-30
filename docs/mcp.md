@@ -71,6 +71,9 @@ never uses the editor, and `--connect PORT` uses only the editor.
 |---|---|
 | `skill_reference` | The bundled guides: the workflow (`SKILL.md`) and the style guide (`style-guide.md`), also as resources `ufsm://skill/ufsm-modeling/<file>` |
 | `inspect_machine` | The machine as an outline: the state tree with ids and boxes, transitions with labels, declarations with use counts, and the design rule check's findings with sheet and zone. Read-only. |
+| `compare` | The open machine against another version of it (`path`: a `.ufsm` file; `git`: a revision of |
+| | the machine's own file, or of `path`'s): model changes first, then documentation, then drawing changes, |
+| | and a summary. Read-only. |
 | `find_commands` | The edit commands and their parameters (`detail: true` adds each one's JSON Schema). |
 | `batch` | Runs edit commands as one undo step, all or nothing. The reply lists what each step did and the findings the batch added. `dry_run` keeps nothing. |
 | `call_command` | One edit command. |
@@ -80,6 +83,43 @@ never uses the editor, and `--connect PORT` uses only the editor.
 | `undo`, `redo` | One change (a batch is one change). |
 | `new_machine`, `open`, `save` | Files. Save writes canonical v1, and a converted v0 file must be saved under a new name. |
 | `generate` | Code for the machine's target or a given one, into `out`, else the target's configured folder, else the model's folder. It never replaces a file uFSM did not generate. `preview` returns the code instead. |
+
+### compare
+
+`compare` tells an agent what changed between another version of the machine (before) and the open one (after): what
+the user changed by hand since the agent last looked (`git: "HEAD"`, or `path` of the saved file for the unsaved
+changes), or whether an edit meant as tidying kept the behaviour. Elements are matched by id and named as
+`inspect_machine` names them (path and id, labels as drawn). The reply has three groups:
+
+- **Model changes**, which change behaviour or the generated code: states and pseudo states added, removed, renamed
+  or moved to another region; transitions added, removed or changed (source, target, trigger, guard, actions);
+  internal transitions, entry and exit actions, timers, declarations, options, the code generator and its settings,
+  and a changed order where document order decides (a state's outgoing transitions, a region's vertices, a state's
+  regions). A transition turned into an internal transition (or back) is one line that says what now happens
+  differently: a self-transition made internal no longer runs the state's exit and entry actions, and an outgoing one
+  no longer leaves the state.
+- **Documentation**: doc texts added, changed or removed.
+- **Drawing changes**: the paper and title block; per vertex moved (dx, dy) and/or resized (dw, dh) with the old and
+  new box, absolute on its sheet (a vertex that only moved with its state is counted on that state's line); per
+  transition the route kind, ends pinned or unpinned (side and offset), the jog and the label (absolute, as
+  `transition.layout` takes them); regions put on a sheet of their own or back; notes, frames and arrows.
+
+The last line counts them and says plainly when only the drawing changed. With `git`, the server runs
+`git show <rev>:<file>` in the file's folder and refuses when the machine has no file or the file is not in a git work
+tree. The comparison itself is `compareDocuments` in `packages/core/src/agent/compare.ts`; the server reads the other
+version (`readVersion` of the host, `packages/cli/src/mcp/versions.ts`), also for the editor, whose webview reads no
+files: there it hands the text over as `content`.
+
+### A server older than its checkout
+
+A client starts `ufsm mcp` once and keeps it running for the whole session, so a server started from a source
+checkout keeps the code it loaded while the checkout is pulled or switched under it. At start the server records the
+checkout's commit (and whether tracked files had changes); `initialize` reports it in `serverInfo.version`
+(`0.12.0+1a2b3c4`, `.dirty` with changes) and in the instructions. Before tool calls, at most every 5 seconds, it
+compares the checkout's `HEAD` with that commit; when they differ, the next reply ends with one line, once per new
+commit, saying that the server runs older code than its checkout (started at one commit, checkout now at another) and
+that the client must reconnect the server to use it (in Claude Code: `/mcp`, then reconnect `ufsm`). A server run from
+a released binary has nothing to compare and says nothing. The code is in `packages/cli/src/mcp/code-version.ts`.
 
 ## Edit commands
 

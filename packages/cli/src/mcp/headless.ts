@@ -12,8 +12,9 @@ import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync 
 import { basename, dirname, extname, isAbsolute, join, resolve } from "node:path";
 import { loadModel, serializeV1, type UfsmDocument } from "@ufsm/core";
 import { newDocument } from "@ufsm/core/edit";
-import type { AgentHost, AgentMachine, Picture, ScreenshotOptions } from "@ufsm/core/agent";
+import type { AgentHost, AgentMachine, Picture, ScreenshotOptions, VersionSource } from "@ufsm/core/agent";
 import type { GeneratedFile } from "@ufsm/core";
+import { readVersion } from "./versions";
 
 const UNDO_DEPTH = 100;
 
@@ -133,6 +134,9 @@ export class HeadlessHost implements AgentHost {
     files.forEach((f, i) => writeFileSync(paths[i]!, f.text));
     return paths;
   }
+
+  readVersion = (source: VersionSource): Promise<{ text: string; label: string }> =>
+    readVersion(source, this.machine?.path, this.cwd);
 
   screenshot = async (opts: ScreenshotOptions): Promise<Picture> => {
     if (!this.machine) throw new Error("no machine is open");

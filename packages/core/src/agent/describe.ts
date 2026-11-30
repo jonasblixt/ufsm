@@ -129,6 +129,15 @@ export function describeMachine(index: DocIndex, findings: readonly Diagnostic[]
 }
 
 /**
+ * The file an outline's first line names (`..., file /x/dimmer.ufsm (unsaved changes)`), or undefined for a machine not
+ * saved yet: how `ufsm mcp` learns the editor's file from inspect_machine.
+ */
+export function outlineFile(outline: string): string | undefined {
+  const first = outline.split("\n", 1)[0] ?? "";
+  return /, file (.+?)(?: \(unsaved changes\))?$/.exec(first)?.[1];
+}
+
+/**
  * What of a transition's route is not automatic: `free route`, or the stored parts of an S route
  * (`pinned: from right 40, to left 20, jog, label`). Empty for a fully automatic S route.
  */

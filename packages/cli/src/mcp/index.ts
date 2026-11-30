@@ -13,25 +13,70 @@
  */
 import { parseArgs } from "node:util";
 import { isAbsolute, resolve } from "node:path";
-import type { ToolResult } from "@ufsm/core/agent";
+import { outlineFile, type ToolResult } from "@ufsm/core/agent";
 import { EditorLink, LinkError, editorEndpoint } from "./bridge";
 import { basename } from "node:path";
 import { machinePng } from "../render/index";
 import { HeadlessHost } from "./headless";
 import { hostRunner, serve, type ToolRunner } from "./server";
 import { runSetup } from "./setup";
+import { readVersion } from "./versions";
+import { StaleWatch, codeVersion, headSha, shortSha, sourceCheckout, versionWithBuild } from "./code-version";
+import { UFSM_VERSION } from "@ufsm/core";
 
 /** Tools whose `path` names a file: made absolute here, as the editor resolves nothing against this process's folder. */
 const PATH_TOOLS = new Set(["open", "save"]);
 
+const toolError = (text: string): ToolResult => ({ content: [{ type: "text", text }], isError: true });
+
+/**
+ * compare for the editor, whose webview reads no files and runs no git: the other version is read here and handed over
+ * as `content` (with git and no path, for the file the editor's current machine came from, as its outline names it).
+ */
+async function editorCompare(link: EditorLink, cwd: string, a: Record<string, unknown>): Promise<ToolResult> {
+  if (typeof a["content"] === "string")
+    return (await link.call("tools/call", { name: "compare", arguments: a })) as ToolResult;
+  const path = typeof a["path"] === "string" ? resolve(cwd, a["path"]) : undefined;
+  const git = typeof a["git"] === "string" ? a["git"] : undefined;
+  if (path === undefined && git === undefined)
+    return toolError("compare needs path (a .ufsm file), git (a revision such as HEAD~1) or both");
+  let machinePath: string | undefined;
+  if (git !== undefined && path === undefined) {
+    const outline = (await link.call("tools/call", {
+      name: "inspect_machine",
+      arguments: { layout: false },
+    })) as ToolResult;
+    if (outline.isError) return outline;
+    const first = outline.content[0];
+    machinePath = first?.type === "text" ? outlineFile(first.text) : undefined;
+  }
+  let other: { text: string; file: string };
+  try {
+    other = await readVersion(
+      { ...(path !== undefined ? { path } : {}), ...(git !== undefined ? { git } : {}) },
+      machinePath,
+      cwd,
+    );
+  } catch (e) {
+    return toolError(`compare failed: ${e instanceof Error ? e.message : String(e)}`);
+  }
+  // the reply names the version by git and path as the headless one does: `HEAD~1:dimmer.ufsm`, or the file
+  const named = git !== undefined ? { git: git.trim(), path: basename(other.file) } : { path: other.file };
+  return (await link.call("tools/call", {
+    name: "compare",
+    arguments: { ...named, content: other.text },
+  })) as ToolResult;
+}
+
 /** Tool calls forwarded to the editor. */
-function editorRunner(link: EditorLink, cwd: string): ToolRunner {
+export function editorRunner(link: EditorLink, cwd: string): ToolRunner {
   return {
     call: async (name, args) => {
       const a = { ...args };
       if (PATH_TOOLS.has(name) && typeof a["path"] === "string" && !isAbsolute(a["path"]))
         a["path"] = resolve(cwd, a["path"]);
       try {
+        if (name === "compare") return await editorCompare(link, cwd, a);
         return (await link.call("tools/call", { name, arguments: a })) as ToolResult;
       } catch (e) {
         if (!(e instanceof LinkError)) throw e;
@@ -124,7 +169,22 @@ export async function runMcp(argv: string[]): Promise<number> {
     : only === "editor"
       ? "Mode: the uFSM editor, which is not listening yet (Settings › Agents)."
       : "Mode: headless (no editor window; the machine lives in this server until saved). If the user starts the editor with Settings › Agents on before anything is opened here, the next call works there instead.";
-  await serve({ runner, input: process.stdin, output: process.stdout, modeNote });
+  // from a source checkout: the commit this process loaded, and a warning once the checkout moves past it
+  const checkout = sourceCheckout();
+  const code = checkout ? await codeVersion(checkout) : undefined;
+  const watch = checkout && code ? new StaleWatch(code.sha, () => headSha(checkout)) : undefined;
+  const codeNote =
+    checkout && code
+      ? `Code: uFSM ${UFSM_VERSION} from the source checkout ${checkout} at ${shortSha(code.sha)}${code.dirty ? " with uncommitted changes" : ""}. A reply says so when the checkout moves on; then the client must reconnect this server to use the new code.`
+      : undefined;
+  await serve({
+    runner,
+    input: process.stdin,
+    output: process.stdout,
+    modeNote: [modeNote, codeNote].filter(Boolean).join("\n"),
+    version: versionWithBuild(UFSM_VERSION, code),
+    ...(watch ? { notice: () => watch.check() } : {}),
+  });
   link?.close();
   return 0;
 }
