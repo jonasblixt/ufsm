@@ -32,7 +32,9 @@ import {
 } from "./commands";
 import { describeMachine, diagnosticLine } from "./describe";
 import { AgentError, resolveVertex } from "./refs";
-import { simulate, type SimStep } from "./simulate";
+import { replayTrace, simulate, simulateTrace, type SimStep } from "./simulate";
+import { formatTrace, parseTrace, type Trace } from "../interp/trace";
+import { UfsmFormatError } from "../format/errors";
 
 // ---------------------------------------------------------------- the host
 
@@ -84,6 +86,12 @@ export interface AgentHost {
   selection?(): Id[];
   /** A picture of a sheet, when the host can draw one. */
   screenshot?(opts: ScreenshotOptions): Promise<Picture>;
+  /**
+   * After an edit was kept (batch or call_command, not a dry run): the ids its steps returned, in step order and
+   * without repeats, so the editor can select what an agent created or changed. Some may be gone (deleted) or not
+   * drawn (declarations); the host picks what it can show. Headless hosts leave it out.
+   */
+  edited?(ids: Id[]): void;
 }
 
 /**
@@ -148,6 +156,11 @@ const StepT = Type.Object(
   closed,
 );
 
+const MachineT = Type.String({
+  description:
+    "the machine to edit: its name or its file's path (or file name), as inspect_machine printed; when the current machine is another one, nothing is changed",
+});
+
 export const AGENT_TOOLS: readonly ToolDef[] = [
   {
     name: "inspect_machine",
@@ -178,9 +191,14 @@ export const AGENT_TOOLS: readonly ToolDef[] = [
   },
   {
     name: "call_command",
-    description: "Run one edit command on the current machine (one undo step). Prefer batch for several.",
+    description:
+      "Run one edit command on the current machine (one undo step). Prefer batch for several. machine (as for batch) makes sure it edits the machine you inspected.",
     inputSchema: Type.Object(
-      { id: Type.String(), params: opt(Type.Object({}, { description: "the command's parameters" })) },
+      {
+        id: Type.String(),
+        params: opt(Type.Object({}, { description: "the command's parameters" })),
+        machine: opt(MachineT),
+      },
       closed,
     ),
     annotations: { title: "Run command", destructiveHint: false },
@@ -188,14 +206,17 @@ export const AGENT_TOOLS: readonly ToolDef[] = [
   {
     name: "batch",
     description:
-      'Run edit commands in order as one undo step, all or nothing: the first failing step names itself and nothing is changed. A ref "$N" means the id step N (from 0) created. Reports what each step did and the design rule check\'s findings after. dry_run checks the steps without keeping them.',
-    inputSchema: Type.Object({ commands: Type.Array(StepT, { minItems: 1 }), dry_run: opt(Type.Boolean()) }, closed),
+      'Run edit commands in order as one undo step, all or nothing: the first failing step names itself and nothing is changed. A ref "$N" means the id step N (from 0) created. Reports what each step did and the design rule check\'s findings after. dry_run checks the steps without keeping them. Give machine (the name or file inspect_machine printed): ids repeat across machines, and in the editor the user may switch tabs between your calls; when the current machine is another one, nothing is changed.',
+    inputSchema: Type.Object(
+      { commands: Type.Array(StepT, { minItems: 1 }), dry_run: opt(Type.Boolean()), machine: opt(MachineT) },
+      closed,
+    ),
     annotations: { title: "Run commands", destructiveHint: false },
   },
   {
     name: "simulate",
     description:
-      'Run the machine on the reference interpreter: reset, then each event in order; prints every exit, enter, transition, action call, signal and timer, and the active states after each event. Guards are false unless set in guards; a step {"guards": {...}} changes them between events. Read-only.',
+      'Run the machine on the reference interpreter: reset, then each event in order; prints every exit, enter, transition, action call, signal and timer, and the active states after each event. Guards are false unless set in guards; a step {"guards": {...}} changes them between events. as_trace returns the run as a conformance trace (JSON, the tests/traces format: each step\'s calls as expect, the active states) to save next to the model and replay with run_trace or `ufsm trace`. Read-only.',
     inputSchema: Type.Object(
       {
         events: Type.Array(
@@ -207,10 +228,33 @@ export const AGENT_TOOLS: readonly ToolDef[] = [
         guards: opt(Type.Record(Type.String(), Type.Boolean(), { description: "initial guard values" })),
         signal_queue: opt(Type.Integer({ minimum: 1 })),
         max_microsteps: opt(Type.Integer({ minimum: 1 })),
+        as_trace: opt(Type.Boolean({ description: "return the run as trace JSON instead of the printed steps" })),
+        trace_model: opt(
+          Type.String({
+            description:
+              "the trace's model: the model file relative to where the trace is saved (default its file name)",
+          }),
+        ),
+        trace_doc: opt(Type.String({ description: "the trace's doc: what it shows" })),
       },
       closed,
     ),
     annotations: { title: "Simulate", readOnlyHint: true },
+  },
+  {
+    name: "run_trace",
+    description:
+      "Replay a conformance trace (the JSON object of a tests/traces file, or what simulate with as_trace gave) on the current machine with the reference interpreter, and report passed or each failing step with expected and actual calls. The trace's model path is not read (and may be left out): it runs on the current machine. Read-only.",
+    inputSchema: Type.Object(
+      {
+        trace: Type.Object(
+          {},
+          { description: '{"model": "...", "options"?: {...}, "steps": [{"reset": true, "expect": [...]}, ...]}' },
+        ),
+      },
+      closed,
+    ),
+    annotations: { title: "Run trace", readOnlyHint: true },
   },
   {
     name: "screenshot",
@@ -289,7 +333,25 @@ function stepsText(results: { text: string }[], declared: { kind: string; name: 
 
 const key = (d: Diagnostic): string => `${d.severity}|${d.code}|${d.id ?? ""}|${d.message}`;
 
-/** The findings after a change, with the ones it introduced first. */
+/** The design rule check's readability warnings (check/readability.ts): mostly from provisional placement. */
+const READABILITY_CODES: ReadonlySet<string> = new Set([
+  "label-overlap",
+  "label-over-state",
+  "line-through-state",
+  "route-jog",
+  "states-too-close",
+  "label-across-border",
+  "lines-overlap",
+  "line-over-label",
+]);
+/** More new readability warnings than this in one batch are summed up in one line. */
+const READABILITY_LIST_MAX = 5;
+
+/**
+ * The findings after a change, with the ones it introduced first. When a change adds more than READABILITY_LIST_MAX
+ * readability warnings (a machine built before layout.region ran), they are one line of counts per code;
+ * inspect_machine lists them all.
+ */
 function findingsAfter(before: UfsmDocument, after: UfsmDocument): string {
   const old = new Set(checkV1(before).map(key));
   const index = indexV1(after);
@@ -300,15 +362,49 @@ function findingsAfter(before: UfsmDocument, after: UfsmDocument): string {
   const lines = [
     `problems now: ${count("error")} errors, ${count("warning")} warnings${gone > 0 ? ` (${gone} fixed)` : ""}`,
   ];
-  for (const d of fresh) lines.push(`  new: ${diagnosticLine(index, d)}`);
+  const readability = fresh.filter((d) => READABILITY_CODES.has(d.code));
+  const collapse = readability.length > READABILITY_LIST_MAX;
+  for (const d of fresh)
+    if (!collapse || !READABILITY_CODES.has(d.code)) lines.push(`  new: ${diagnosticLine(index, d)}`);
+  if (collapse) {
+    const per = new Map<string, number>();
+    for (const d of readability) per.set(d.code, (per.get(d.code) ?? 0) + 1);
+    lines.push(
+      `  new: ${readability.length} readability warnings (${[...per].map(([c, n]) => `${c} ${n}`).join(", ")}): run layout.region on the region, then look at a screenshot; inspect_machine lists them`,
+    );
+  }
   const left = now.filter((d) => old.has(key(d)) && d.severity === "error");
   for (const d of left) lines.push(`  still: ${diagnosticLine(index, d)}`);
   return lines.join("\n");
 }
 
-function runEdit(host: AgentHost, steps: Step[], dryRun: boolean): ToolResult {
+/** How a machine is named in messages: `"dimmer" (file /x/dimmer.ufsm)`. */
+function machineText(m: AgentMachine): string {
+  return `${JSON.stringify(m.doc.name)} (${m.path ? `file ${m.path}` : "not saved yet"})`;
+}
+
+const normPath = (p: string): string => {
+  const s = p.trim().replace(/\\/g, "/");
+  return /^[a-z]:\//i.test(s) ? s.toLowerCase() : s;
+};
+
+/** Whether `want` (a machine's name, its file's path or file name) names machine `m`. */
+export function namesMachine(m: AgentMachine, want: string): boolean {
+  const w = want.trim();
+  if (w === m.doc.name) return true;
+  if (!m.path) return false;
+  const p = normPath(m.path),
+    q = normPath(w);
+  return p === q || (!q.includes("/") && p.split("/").pop() === q);
+}
+
+function runEdit(host: AgentHost, steps: Step[], dryRun: boolean, machine?: string): ToolResult {
   const cur = host.current();
   if (!cur) return fail(NO_MACHINE);
+  if (machine !== undefined && !namesMachine(cur, machine))
+    return fail(
+      `the current machine is ${machineText(cur)}, not ${JSON.stringify(machine)}; nothing was changed. In the editor the user may have switched tabs: inspect_machine shows the current one; ask the user, or give machine ${JSON.stringify(cur.doc.name)} if that is the one to edit`,
+    );
   const before = cur.doc;
   try {
     if (dryRun) {
@@ -317,6 +413,7 @@ function runEdit(host: AgentHost, steps: Step[], dryRun: boolean): ToolResult {
       return text(`dry run, nothing kept:\n${stepsText(out.results, out.declared)}\n${findingsAfter(before, work)}`);
     }
     const out = host.edit((doc) => runSteps(doc, steps));
+    host.edited?.([...new Set(out.results.flatMap((r) => [...(r.id !== undefined ? [r.id] : []), ...(r.ids ?? [])]))]);
     const after = host.current()!.doc;
     return text(`${stepsText(out.results, out.declared)}\n${findingsAfter(before, after)}`);
   } catch (e) {
@@ -379,11 +476,17 @@ async function dispatch(host: AgentHost, name: string, a: Args): Promise<ToolRes
     }
     case "call_command": {
       const id = String(a["id"]);
-      if (!agentCommand(id)) return runEdit(host, [{ command: id }], false);
-      return runEdit(host, [{ command: id, params: a["params"] ?? {} }], false);
+      const machine = typeof a["machine"] === "string" ? a["machine"] : undefined;
+      if (!agentCommand(id)) return runEdit(host, [{ command: id }], false, machine);
+      return runEdit(host, [{ command: id, params: a["params"] ?? {} }], false, machine);
     }
     case "batch":
-      return runEdit(host, a["commands"] as Step[], a["dry_run"] === true);
+      return runEdit(
+        host,
+        a["commands"] as Step[],
+        a["dry_run"] === true,
+        typeof a["machine"] === "string" ? a["machine"] : undefined,
+      );
     case "simulate": {
       if (!cur) return fail(NO_MACHINE);
       const errors = checkV1(cur.doc).filter((d) => d.severity === "error");
@@ -393,13 +496,45 @@ async function dispatch(host: AgentHost, name: string, a: Args): Promise<ToolRes
           `the machine has errors; fix them first:\n${errors.map((d) => `  ${diagnosticLine(index, d)}`).join("\n")}`,
         );
       }
-      return text(
-        simulate(cur.doc, a["events"] as SimStep[], {
-          ...(a["guards"] ? { guards: a["guards"] as Record<string, boolean> } : {}),
-          ...(a["signal_queue"] !== undefined ? { signalQueue: Number(a["signal_queue"]) } : {}),
-          ...(a["max_microsteps"] !== undefined ? { maxMicrosteps: Number(a["max_microsteps"]) } : {}),
-        }),
-      );
+      const opts = {
+        ...(a["guards"] ? { guards: a["guards"] as Record<string, boolean> } : {}),
+        ...(a["signal_queue"] !== undefined ? { signalQueue: Number(a["signal_queue"]) } : {}),
+        ...(a["max_microsteps"] !== undefined ? { maxMicrosteps: Number(a["max_microsteps"]) } : {}),
+      };
+      if (a["as_trace"] !== true) return text(simulate(cur.doc, a["events"] as SimStep[], opts));
+      const model =
+        typeof a["trace_model"] === "string"
+          ? a["trace_model"]
+          : (cur.path?.split(/[\\/]/).pop() ?? `${cur.doc.name || "machine"}.ufsm`);
+      const trace = simulateTrace(cur.doc, a["events"] as SimStep[], {
+        ...opts,
+        model,
+        ...(typeof a["trace_doc"] === "string" ? { doc: a["trace_doc"] } : {}),
+      });
+      return text(formatTrace(trace));
+    }
+    case "run_trace": {
+      if (!cur) return fail(NO_MACHINE);
+      const errors = checkV1(cur.doc).filter((d) => d.severity === "error");
+      if (errors.length) {
+        const index = indexV1(cur.doc);
+        return fail(
+          `the machine has errors; fix them first:\n${errors.map((d) => `  ${diagnosticLine(index, d)}`).join("\n")}`,
+        );
+      }
+      let trace: Trace;
+      try {
+        // the model is not read, so a trace without one is fine here
+        trace = parseTrace(JSON.stringify({ model: "", ...(a["trace"] as object) }));
+      } catch (e) {
+        if (!(e instanceof UfsmFormatError)) throw e;
+        return fail(`not a trace: ${e.message}`);
+      }
+      const r = replayTrace(cur.doc, trace);
+      const n = `${r.steps} step${r.steps === 1 ? "" : "s"}`;
+      if (r.passed) return text(`passed: ${n}`);
+      const k = r.failures.length;
+      return text(`failed: ${k} difference${k === 1 ? "" : "s"} in ${n}\n${r.failures.join("\n")}`);
     }
     case "screenshot": {
       if (!cur) return fail(NO_MACHINE);

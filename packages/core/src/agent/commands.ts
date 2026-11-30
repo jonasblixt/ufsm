@@ -13,6 +13,7 @@
 import Type, { type Static, type TSchema } from "typebox";
 import Value from "typebox/value";
 import {
+  GRID,
   PAPER_SIZES,
   PSEUDO_KINDS,
   TIMER_UNITS,
@@ -22,7 +23,8 @@ import {
   type TimerUnit,
   type UfsmDocument,
 } from "../format/model";
-import { indexV1, type DocIndex } from "../model/doc-index";
+import { ancestors, commonRegion, indexV1, type DocIndex } from "../model/doc-index";
+import { transitionLabelBox } from "../diagram/label-layout";
 import { vertexBox, type Box } from "../diagram/geometry";
 import {
   BAR_THICKNESS,
@@ -40,6 +42,7 @@ import {
   moveVertices,
   resetJog,
   resetLabel,
+  resetRoute,
   resizeVertex,
   setOffPage,
   toFreeRoute,
@@ -60,7 +63,9 @@ import {
   setMachineName,
   setPaper,
   setStateActions,
+  setModelOption,
   setTarget,
+  setTargetOption,
   setTimer,
   setTransitionActions,
   setTrigger,
@@ -69,7 +74,16 @@ import {
 } from "../edit/props";
 import { addNote } from "../edit/annotations";
 import { growToFit } from "../edit/fit";
-import { CODE_TARGETS } from "../format/options";
+import { layoutRegion } from "../edit/auto-layout";
+import { CODE_TARGETS, type CodeTarget } from "../format/options";
+import { C_TARGET_KEYS } from "../backends/c";
+import { CPP_TARGET_KEYS } from "../backends/cpp";
+import { CSHARP_TARGET_KEYS } from "../backends/csharp";
+import { GO_TARGET_KEYS } from "../backends/go";
+import { PYTHON_TARGET_KEYS } from "../backends/python";
+import { RUST_TARGET_KEYS } from "../backends/rust";
+import { TS_TARGET_KEYS } from "../backends/ts";
+import { hasFixedEnds, modelSettingsText, routeText, targetSettingsText } from "./describe";
 import {
   AgentError,
   actionOf,
@@ -84,7 +98,7 @@ import {
   type Declared,
   type GuardSpec,
 } from "./refs";
-import { DIRECTIONS, fitState, newStateSize, placeBox, type PlaceSpec } from "./place";
+import { DIRECTIONS, fitState, newStateSize, placeVertex, settleBeside, type PlaceSpec } from "./place";
 
 /** What a step returns: the element it created or changed, and a line for the agent. */
 export interface StepResult {
@@ -128,7 +142,18 @@ const opt = <T extends TSchema>(t: T) => Type.Optional(t);
 
 const Ref = (description: string) =>
   Type.String({ description: `${description}: an id, a path of state names (On/Dimming), or $N for step N's id` });
-const PointT = Type.Object({ x: Type.Number(), y: Type.Number() }, closed);
+
+/** Bounds of what an agent may ask for: a few A1 sheets (4768 x 3368) of room, sizes up to most of one. */
+export const COORD_MAX = 15000;
+export const SIZE_MAX = 10000;
+export const GAP_MAX = 2000;
+/** An absolute coordinate on a sheet. */
+const Coord = (description?: string) =>
+  Type.Number({ minimum: 0, maximum: COORD_MAX, ...(description ? { description } : {}) });
+/** A distance to move by. */
+const Delta = () => Type.Number({ minimum: -COORD_MAX, maximum: COORD_MAX });
+/** A width or height. */
+const Size = (description: string, minimum = 20) => Type.Number({ minimum, maximum: SIZE_MAX, description });
 const ActionT = Type.Union(
   [Type.String(), Type.Object({ call: Type.String() }, closed), Type.Object({ emit: Type.String() }, closed)],
   { description: '"name" calls an action, "emit:name" emits a signal; declared on first use' },
@@ -146,13 +171,25 @@ const Guard = opt(Type.Array(GuardT, { description: "guard terms, ANDed" }));
 
 /** Where a new vertex goes. */
 const placement = {
-  in: opt(Ref("the region to add to: a region id, root (default), or a state (a region is added if it has none)")),
-  at: opt(Type.Object({ x: Type.Number(), y: Type.Number() }, { ...closed, description: "absolute top-left" })),
+  in: opt(
+    Ref(
+      'the region to add to: a region id, root (default; "root" always means the root region, even when a state is named root), a path ending in a region name, or a state (a region is added if it has none)',
+    ),
+  ),
+  at: opt(Type.Object({ x: Coord(), y: Coord() }, { ...closed, description: "absolute top-left" })),
   right_of: opt(Ref("place right of this vertex, centred on it")),
-  left_of: opt(Ref("place left of this vertex")),
-  below: opt(Ref("place below this vertex")),
-  above: opt(Ref("place above this vertex")),
-  gap: opt(Type.Number({ description: "distance to the vertex named in right_of/left_of/below/above (default 100)" })),
+  left_of: opt(
+    Ref("place left of this vertex, centred on it (the region's contents move right when there is no room)"),
+  ),
+  below: opt(Ref("place below this vertex, centred on it")),
+  above: opt(Ref("place above this vertex, centred on it (the region's contents move down when there is no room)")),
+  gap: opt(
+    Type.Number({
+      minimum: 0,
+      maximum: GAP_MAX,
+      description: "distance to the vertex named in right_of/left_of/below/above (default 100)",
+    }),
+  ),
 };
 
 interface PlacementParams {
@@ -210,6 +247,39 @@ function makeRoom(doc: UfsmDocument, id: Id): void {
   if (info) growToFit(doc, info.region.id, vertexBox(index, id));
 }
 
+/** A note for a step's reply when `in: "root"` met a state named root (root always means the root region). */
+function rootNote(index: DocIndex, ref: string | undefined): string {
+  if (ref?.trim() !== "root") return "";
+  const named = [...index.vertices.values()].find((v) => v.vertex.kind === "state" && v.vertex.name === "root");
+  return named
+    ? ` (in the root region: "root" always means it; to add into the state named root, give in: "${named.vertex.id}")`
+    : "";
+}
+
+/** Transitions attached to `id` or a vertex inside it whose ends do not follow automatically. */
+function fixedRoutes(index: DocIndex, id: Id): string {
+  const inside = (v: Id): boolean => v === id || ancestors(index, v).some((a) => a.id === id);
+  const list = index.doc.machine.transitions.filter(
+    (t) => inside(t.from) !== inside(t.to) && hasFixedEnds(index, t.id),
+  );
+  if (list.length === 0) return "";
+  return `; ${list.map((t) => `${t.id} (${routeText(index, t.id)})`).join(", ")} keep${list.length === 1 ? "s" : ""} ${list.length === 1 ? "its" : "their"} ends where they were: transition.layout {reset: true} makes ${list.length === 1 ? "it" : "them"} automatic`;
+}
+
+/**
+ * Grow the states around a transition so its label fits inside the region it is drawn in (with growToFit's margin):
+ * otherwise a label drawn beside a line near a composite's edge runs out across its border.
+ */
+function roomForLabel(doc: UfsmDocument, id: Id): void {
+  const index = indexV1(doc);
+  const t = index.transitions.get(id);
+  if (!t) return;
+  const label = transitionLabelBox(index, t);
+  if (!label) return;
+  const region = commonRegion(index, t.from, t.to);
+  growToFit(doc, region.id, label, GRID);
+}
+
 const box = (index: DocIndex, id: Id): string => {
   const b = vertexBox(index, id);
   return `[${b.x},${b.y} ${b.w}x${b.h}]`;
@@ -220,9 +290,12 @@ function actionsOf(ctx: StepContext, list: ActionSpec[] | undefined) {
 }
 
 function guardsOf(ctx: StepContext, list: GuardSpec[] | undefined) {
-  return list?.map((g) =>
-    guardOf(ctx.doc, typeof g === "object" && "in" in g ? { ...g, in: r(ctx, g.in) } : g, ctx.declared),
-  );
+  return list?.map((g) => {
+    if (typeof g === "object") return guardOf(ctx.doc, "in" in g ? { ...g, in: r(ctx, g.in) } : g, ctx.declared);
+    // "in:$N" and "!in:$N" name the state step N created, as {in: "$N"} does
+    const m = /^(\s*!?\s*in\s*:\s*)(.+)$/.exec(g);
+    return guardOf(ctx.doc, m ? `${m[1]}${r(ctx, m[2]!)}` : g, ctx.declared);
+  });
 }
 
 /** Which of on / auto / completion a transition gets (at most one). */
@@ -261,8 +334,8 @@ const stateAdd = command({
     {
       name: Type.String({ description: "free text, unique in its region" }),
       ...placement,
-      w: opt(Type.Number({ description: "width (default: fits the name, at least 160)" })),
-      h: opt(Type.Number({ description: "height (default 80; grows for entry/exit lines)" })),
+      w: opt(Size("width (default: fits the name, at least 160)")),
+      h: opt(Size("height (default 80; grows for entry/exit lines)")),
       entry: Actions("entry actions"),
       exit: Actions("exit actions"),
       doc: opt(Type.String({ description: "documentation" })),
@@ -275,7 +348,11 @@ const stateAdd = command({
     let index = indexV1(doc);
     duplicateName(index, regionId, p.name);
     const size = newStateSize(p.name, p.w, p.h);
-    const at = placeBox(index, index.regions.get(regionId)!.region, size.w, size.h, placeSpec(ctx, p));
+    const spec = placeSpec(ctx, p);
+    const states = index.regions.get(regionId)!.region.states;
+    const last = states[states.length - 1];
+    const note = rootNote(index, p.in);
+    const at = placeVertex(doc, regionId, size.w, size.h, spec);
     const want: Box = { ...at, ...size };
     growToFit(doc, regionId, want);
     const id = addVertex(doc, regionId, "state", want, { name: p.name });
@@ -285,9 +362,12 @@ const stateAdd = command({
     if (exit) setStateActions(doc, id, "exit", exit);
     if (p.doc) setDocText(doc, id, p.doc);
     fitState(doc, id);
+    // beside its reference, or right of the region's last vertex: on the same centre line, the route runs straight
+    const beside = spec.next ?? (spec.at || !last ? undefined : { dir: "right_of" as const, ref: last.id });
+    if (beside) settleBeside(doc, id, beside, { w: p.w !== undefined, h: p.h !== undefined });
     makeRoom(doc, id);
     index = indexV1(doc);
-    return { id, text: `state ${vertexPath(index, id)} (${id}) ${box(index, id)}` };
+    return { id, text: `state ${vertexPath(index, id)} (${id}) ${box(index, id)}${note}` };
   },
 });
 
@@ -301,7 +381,7 @@ const pseudoAdd = command({
       ...placement,
       name: opt(Type.String({ description: "optional; lets a path name it (otherwise its kind does)" })),
       horizontal: opt(Type.Boolean({ description: "fork/join: a horizontal bar" })),
-      length: opt(Type.Number({ description: "fork/join: bar length (default 100)" })),
+      length: opt(Size("fork/join: bar length (default 100)")),
     },
     closed,
   ),
@@ -315,13 +395,14 @@ const pseudoAdd = command({
     const bar = kind === "fork" || kind === "join";
     const len = p.length ?? NEW_BAR_LENGTH;
     const [w, h] = bar ? (p.horizontal ? [len, BAR_THICKNESS] : [BAR_THICKNESS, len]) : [PSEUDO_SIZE, PSEUDO_SIZE];
-    const at = placeBox(index, index.regions.get(regionId)!.region, w, h, placeSpec(ctx, p));
+    const note = rootNote(index, p.in);
+    const at = placeVertex(doc, regionId, w, h, placeSpec(ctx, p));
     const want: Box = { ...at, w, h };
     growToFit(doc, regionId, want);
     const id = addVertex(doc, regionId, kind, want, { horizontal: p.horizontal === true });
     if (p.name) renameVertex(doc, id, p.name);
     const after = indexV1(doc);
-    return { id, text: `${kind} ${vertexPath(after, id)} (${id}) ${box(after, id)}` };
+    return { id, text: `${kind} ${vertexPath(after, id)} (${id}) ${box(after, id)}${note}` };
   },
 });
 
@@ -371,6 +452,7 @@ const transitionAdd = command({
     if (guard) setGuard(doc, id, guard);
     if (actions) setTransitionActions(doc, id, actions);
     if (p.doc) setDocText(doc, id, p.doc);
+    roomForLabel(doc, id);
     const after = indexV1(doc);
     return { id, text: `transition ${id}: ${vertexPath(after, from)} -> ${vertexPath(after, to)}` };
   },
@@ -415,6 +497,7 @@ const transitionSet = command({
       fitState(doc, owner);
       makeRoom(doc, owner);
     }
+    if (!internal) roomForLabel(doc, id);
     return { id, text: `changed ${id}` };
   },
 });
@@ -422,10 +505,11 @@ const transitionSet = command({
 const transitionLayout = command({
   id: "transition.layout",
   label: "Transition route and label",
-  doc: "Turn a transition into an S route (automatic, recommended) or a free route, and put its label or jog back where they are placed automatically.",
+  doc: "Make a transition fully automatic again (reset: an S route with automatic ends, a centred jog and the default label: use it after moving a state when its routes kept pinned ends, as layout.region pins them), or turn it into an S route (route: s converts a free route; it leaves an S route's pinned ends alone) or a free route, or put only its label or jog back where they are placed automatically.",
   params: Type.Object(
     {
       transition: Ref("transition id"),
+      reset: opt(Type.Boolean({ description: "an S route with nothing pinned: automatic ends, jog and label" })),
       route: opt(Type.Enum(["s", "free"])),
       reset_label: opt(Type.Boolean()),
       reset_jog: opt(Type.Boolean()),
@@ -434,11 +518,17 @@ const transitionLayout = command({
   ),
   run(ctx, p) {
     const id = transitionId(ctx, p.transition);
+    if (indexV1(ctx.doc).internals.has(id))
+      throw new AgentError(`${id} is an internal transition: it is drawn in its state's action block and has no route`);
+    if (p.reset && p.route === "free")
+      throw new AgentError("reset makes an S route: give reset or route free, not both");
+    if (p.reset) resetRoute(ctx.doc, id);
     if (p.route === "s") toSRoute(ctx.doc, id);
     if (p.route === "free") toFreeRoute(ctx.doc, id);
     if (p.reset_jog) resetJog(ctx.doc, id);
     if (p.reset_label) resetLabel(ctx.doc, id);
-    return { id, text: `laid out ${id}` };
+    const state = routeText(indexV1(ctx.doc), id);
+    return { id, text: `laid out ${id}: ${state || "S route, automatic"}` };
   },
 });
 
@@ -586,14 +676,14 @@ const regionSet = command({
 const vertexMove = command({
   id: "vertex.move",
   label: "Move vertex",
-  doc: "Move a vertex with its contents: to an absolute top-left (x, y) or by (dx, dy). It stays inside its region's band; the enclosing states grow when it moves right or down past their edge.",
+  doc: "Move a vertex with its contents: to an absolute top-left (x, y) or by (dx, dy). It stays inside its region's band; the enclosing states grow when it moves right or down past their edge. The reply names attached transitions whose ends stay pinned (transition.layout reset makes them automatic).",
   params: Type.Object(
     {
       vertex: Ref("the vertex"),
-      x: opt(Type.Number()),
-      y: opt(Type.Number()),
-      dx: opt(Type.Number()),
-      dy: opt(Type.Number()),
+      x: opt(Coord()),
+      y: opt(Coord()),
+      dx: opt(Delta()),
+      dy: opt(Delta()),
     },
     closed,
   ),
@@ -608,7 +698,8 @@ const vertexMove = command({
     const moved = moveVertices(doc, [id], dx, dy, id);
     index = indexV1(doc);
     const note = Math.abs(moved.x - dx) > 5 || Math.abs(moved.y - dy) > 5 ? " (stopped at its region's edge)" : "";
-    return { id, text: `${vertexPath(index, id)} ${box(index, id)}${note}` };
+    const pinned = moved.x !== 0 || moved.y !== 0 ? fixedRoutes(index, id) : "";
+    return { id, text: `${vertexPath(index, id)} ${box(index, id)}${note}${pinned}` };
   },
 });
 
@@ -616,7 +707,7 @@ const vertexResize = command({
   id: "vertex.resize",
   label: "Resize vertex",
   doc: "Set a state's (or bar's) width and/or height; the top-left stays. It cannot shrink past its contents; enclosing states grow to fit.",
-  params: Type.Object({ vertex: Ref("the vertex"), w: opt(Type.Number()), h: opt(Type.Number()) }, closed),
+  params: Type.Object({ vertex: Ref("the vertex"), w: opt(Size("width", 10)), h: opt(Size("height", 10)) }, closed),
   run(ctx, p) {
     const { doc } = ctx;
     let index = indexV1(doc);
@@ -642,8 +733,8 @@ const noteAdd = command({
     {
       text: Type.String(),
       ...placement,
-      w: opt(Type.Number({ description: "default 200" })),
-      h: opt(Type.Number({ description: "default 60" })),
+      w: opt(Size("default 200")),
+      h: opt(Size("default 60")),
       todo: opt(Type.Boolean()),
     },
     closed,
@@ -654,10 +745,11 @@ const noteAdd = command({
     const index = indexV1(doc);
     const w = p.w ?? 200,
       h = p.h ?? 60;
-    const at = placeBox(index, index.regions.get(regionId)!.region, w, h, placeSpec(ctx, p));
+    const note = rootNote(index, p.in);
+    const at = placeVertex(doc, regionId, w, h, placeSpec(ctx, p));
     growToFit(doc, regionId, { ...at, w, h });
     const id = addNote(doc, regionId, { ...at, w, h }, p.text, { todo: p.todo === true });
-    return { id, text: `note ${id} at (${at.x},${at.y})` };
+    return { id, text: `note ${id} at (${at.x},${at.y})${note}` };
   },
 });
 
@@ -760,6 +852,164 @@ const machineSet = command({
   },
 });
 
+/** A value to set, or null to remove the setting (back to its default). */
+const OrNull = <T extends TSchema>(t: T, description: string) => opt(Type.Union([t, Type.Null()], { description }));
+
+const optionsSet = command({
+  id: "options.set",
+  label: "Machine options",
+  doc: "Set the options every code generator, the interpreter and the simulator share: the signal queue size and livelock limit (behaviour), and debug_info and trace (generated API; a target may override them with target.set). null puts one back to its default.",
+  params: Type.Object(
+    {
+      signal_queue: OrNull(
+        Type.Integer({ minimum: 0 }),
+        "signal queue capacity (default 16; at least 1 when the machine emits signals)",
+      ),
+      max_microsteps: OrNull(
+        Type.Integer({ minimum: 1 }),
+        "microsteps per reset/event before a livelock error (default 10000, at least 1)",
+      ),
+      debug_info: OrNull(Type.Boolean(), "generated code can name events, signals and states (default false)"),
+      trace: OrNull(Type.Boolean(), "generated code calls a trace hook the application implements (default false)"),
+    },
+    closed,
+  ),
+  run(ctx, p) {
+    const given = Object.entries(p).filter(([, v]) => v !== undefined);
+    if (given.length === 0) throw new AgentError("give signal_queue, max_microsteps, debug_info or trace");
+    const set = <K extends "signalQueue" | "maxMicrosteps" | "debugInfo" | "trace">(
+      key: K,
+      v: (number | boolean | null) | undefined,
+    ) => {
+      if (v !== undefined)
+        setModelOption(ctx.doc, key, v === null ? undefined : (v as NonNullable<UfsmDocument["options"]>[K]));
+    };
+    set("signalQueue", p.signal_queue);
+    set("maxMicrosteps", p.max_microsteps);
+    set("debugInfo", p.debug_info);
+    set("trace", p.trace);
+    return { text: modelSettingsText(ctx.doc) };
+  },
+});
+
+/** Each code generator's own keys in `targets.<name>` (besides out, debugInfo and trace). */
+export const TARGET_SETTING_KEYS: Readonly<Record<CodeTarget, readonly string[]>> = {
+  c: C_TARGET_KEYS,
+  python: PYTHON_TARGET_KEYS,
+  ts: TS_TARGET_KEYS,
+  rust: RUST_TARGET_KEYS,
+  go: GO_TARGET_KEYS,
+  cpp: CPP_TARGET_KEYS,
+  csharp: CSHARP_TARGET_KEYS,
+};
+
+const targetSet = command({
+  id: "target.set",
+  label: "Code generator settings",
+  doc: "Set one code generator's settings (targets.<target>): its output folder, its own names (C: prefix, file; others: className, module, package, namespace, file), and overrides of debug_info and trace for this target only. select: true makes it the machine's code generator. null or an empty string removes a setting.",
+  params: Type.Object(
+    {
+      target: Type.Enum([...CODE_TARGETS]),
+      select: opt(Type.Boolean({ description: "make this the code generator generate uses by default" })),
+      out: OrNull(Type.String(), "output folder, relative to the model's file (or absolute), / separated"),
+      settings: opt(
+        Type.Record(Type.String(), Type.Union([Type.String(), Type.Null()]), {
+          description:
+            'the generator\'s own keys as stored, e.g. {"prefix": "dimmer_"} for c, {"className": "Dimmer"} for python',
+        }),
+      ),
+      debug_info: OrNull(Type.Boolean(), "override options.debug_info for this target"),
+      trace: OrNull(Type.Boolean(), "override options.trace for this target"),
+    },
+    closed,
+  ),
+  run(ctx, p) {
+    const { doc } = ctx;
+    const target = p.target as CodeTarget;
+    const keys = TARGET_SETTING_KEYS[target];
+    const settings = Object.entries(p.settings ?? {});
+    for (const [k] of settings)
+      if (!keys.includes(k))
+        throw new AgentError(
+          `settings.${k}: ${target} has no setting '${k}' (it has ${keys.join(", ")}; out, debug_info and trace are parameters of their own)`,
+        );
+    if (
+      p.select === undefined &&
+      p.out === undefined &&
+      !settings.length &&
+      p.debug_info === undefined &&
+      p.trace === undefined
+    )
+      throw new AgentError("give select, out, settings, debug_info or trace");
+    const text = (v: string | null | undefined) => (v === null || v === "" ? undefined : v);
+    if (p.out !== undefined) setTargetOption(doc, target, "out", text(p.out)?.replace(/\\/g, "/"));
+    for (const [k, v] of settings) setTargetOption(doc, target, k, text(v));
+    if (p.debug_info !== undefined) setTargetOption(doc, target, "debugInfo", p.debug_info ?? undefined);
+    if (p.trace !== undefined) setTargetOption(doc, target, "trace", p.trace ?? undefined);
+    if (p.select === true) setTarget(doc, target);
+    else if (p.select === false && doc.target === target) setTarget(doc, undefined);
+    return { text: targetSettingsText(doc, target) };
+  },
+});
+
+const layoutRegionCmd = command({
+  id: "layout.region",
+  label: "Lay out region",
+  doc: "Tidy up a region automatically (the root by default): states in rows along the flow from the initial state, exceptions below, final states last, labels given room, transitions as S routes; with recursive (default) the regions inside too, and composite states sized to their contents. When a sheet would not fit its paper, long rows are folded into two (out and back) or regions turned to the other direction; the reply gives each sheet's size against its drawing area and, when it still does not fit, the options. Changes only the drawing; laying out again changes nothing.",
+  params: Type.Object(
+    {
+      region: opt(Ref("region id, or a state with one region (default: the root)")),
+      direction: opt(
+        Type.Enum(["right", "down"], { description: "the flow: left to right (default) or top to bottom" }),
+      ),
+      recursive: opt(Type.Boolean({ description: "lay out the inner regions too (default true)" })),
+    },
+    closed,
+  ),
+  run(ctx, p) {
+    const { doc } = ctx;
+    const found = resolveRegion(indexV1(doc), p.region === undefined ? undefined : r(ctx, p.region));
+    if (!("region" in found)) throw new AgentError(`'${p.region}' has no regions`);
+    const id = found.region.id;
+    const direction = (p.direction as "right" | "down" | undefined) ?? "right";
+    const result = layoutRegion(doc, id, { direction, recursive: p.recursive ?? true });
+    const index = indexV1(doc);
+    const lines = [`laid out ${regionPath(index, id)} (${id})`];
+    // regions drawn otherwise than asked, so that their sheet fits
+    const changes = result.changed.map(({ region, mode }) => {
+      const how = [
+        mode.fold ? "folded into two rows" : "",
+        mode.dir !== direction ? (mode.dir === "down" ? "drawn top to bottom" : "drawn left to right") : "",
+      ];
+      return `${regionPath(index, region)} ${how.filter(Boolean).join(" and ")}`;
+    });
+    if (changes.length) lines.push(`to fit the paper: ${changes.join("; ")}`);
+    const bigger = { A4: "A3", A3: "A2", A2: "A1", A1: undefined }[result.sheets[0]?.paper ?? "A4"];
+    for (const s of result.sheets) {
+      const size = `${s.w}x${s.h} of the drawing area ${s.area.w}x${s.area.h} (${s.paper})`;
+      if (s.fits) {
+        lines.push(`sheet ${s.sheet} (${s.name}): ${size}, fits`);
+        continue;
+      }
+      const what = [
+        s.outside ? `${s.outside} outside the frame` : "",
+        s.titleBlock ? `${s.titleBlock} on the title block` : "",
+      ].filter(Boolean);
+      const options = [
+        s.widest
+          ? `put a composite state on its own sheet (the widest: region.set {"region": "${vertexPath(index, s.widest)}", "own_sheet": true})`
+          : "",
+        bigger ? `choose a bigger paper (machine.set {"paper": "${bigger}"})` : "",
+      ].filter(Boolean);
+      lines.push(
+        `sheet ${s.sheet} (${s.name}): ${size}, does not fit${what.length ? ` (${what.join(", ")})` : ""}` +
+          (options.length ? `; ${options.join(", or ")}, then layout.region again` : ""),
+      );
+    }
+    return { id, text: lines.join("\n") };
+  },
+});
+
 /** Every command, in the order find_commands lists them without a query. */
 export const AGENT_COMMANDS: readonly AgentCommand[] = [
   stateAdd,
@@ -781,6 +1031,9 @@ export const AGENT_COMMANDS: readonly AgentCommand[] = [
   declRename,
   declDelete,
   machineSet,
+  optionsSet,
+  targetSet,
+  layoutRegionCmd,
 ];
 
 const BY_ID = new Map(AGENT_COMMANDS.map((c) => [c.id, c]));

@@ -7,9 +7,20 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { checkV1, indexV1, loadModel, parseV1, serializeV1, type UfsmDocument } from "../src";
+import {
+  checkV1,
+  formatTrace,
+  generateFiles,
+  indexV1,
+  loadModel,
+  parseTrace,
+  parseV1,
+  serializeV1,
+  type UfsmDocument,
+} from "../src";
 import { newDocument } from "../src/edit/create";
 import { regionBoxes, vertexBox, type Box } from "../src/diagram/geometry";
+import { setEdgeEnd } from "../src/edit/layout";
 import {
   AGENT_COMMANDS,
   AGENT_TOOLS,
@@ -17,9 +28,11 @@ import {
   callTool,
   findCommands,
   resolveRegion,
+  replayTrace,
   resolveVertex,
   runSteps,
   simulate,
+  simulateTrace,
   vertexPath,
   type AgentHost,
   type AgentMachine,
@@ -240,6 +253,64 @@ describe("agent commands", () => {
     assert.ok(Object.keys(doc.diagram?.notes ?? {}).length === 1);
   });
 
+  it("options.set sets and removes the shared options", () => {
+    const doc = dimmer();
+    const [r] = runSteps(doc, [{ command: "options.set", params: { signal_queue: 4, trace: true } }]).results;
+    assert.deepEqual(doc.options, { signalQueue: 4, trace: true });
+    assert.equal(
+      r!.text,
+      "options: signalQueue 4, maxMicrosteps 10000 (default), debugInfo false (default), trace true",
+    );
+    runSteps(doc, [{ command: "options.set", params: { signal_queue: null, trace: null, debug_info: false } }]);
+    assert.deepEqual(doc.options, { debugInfo: false });
+    runSteps(doc, [{ command: "options.set", params: { debug_info: null } }]);
+    assert.equal(doc.options, undefined, "an empty options section goes");
+    const fails = (params: unknown, re: RegExp) =>
+      assert.throws(
+        () => runSteps(structuredClone(doc), [{ command: "options.set", params }]),
+        (e: unknown) => e instanceof StepError && re.test(e.message),
+      );
+    fails({}, /give signal_queue, max_microsteps, debug_info or trace/);
+    fails({ signal_queue: -1 }, /signal_queue/);
+    fails({ trace: "yes" }, /trace/);
+    fails({ signalQueue: 4 }, /unknown parameter 'signalQueue'/);
+  });
+
+  it("target.set changes one generator's settings, which generate reads", () => {
+    const doc = dimmer();
+    const [r] = runSteps(doc, [
+      {
+        command: "target.set",
+        params: { target: "c", select: true, out: "gen\\c", settings: { prefix: "dim_" }, trace: true },
+      },
+    ]).results;
+    assert.deepEqual(doc.targets, { c: { out: "gen/c", prefix: "dim_", trace: true } });
+    assert.equal(doc.target, "c");
+    assert.equal(r!.text, 'targets.c: out "gen/c", prefix "dim_", trace true (selected)');
+    const files = generateFiles(doc, "c").files.map((f) => f.name);
+    assert.deepEqual(files, ["dim.h", "dim.c"]);
+    assert.match(generateFiles(doc, "c").files[1]!.text, /dim_trace\(/, "the target's trace override is read");
+    // null and "" remove; the last setting takes the target's section with it
+    runSteps(doc, [
+      { command: "target.set", params: { target: "c", out: null, settings: { prefix: "" }, trace: null } },
+    ]);
+    assert.equal(doc.targets, undefined);
+    const [py] = runSteps(doc, [
+      { command: "target.set", params: { target: "python", settings: { className: "Dimmer" } } },
+    ]).results;
+    assert.match(py!.text, /^targets\.python: className "Dimmer" \(not selected: the machine generates c\)$/);
+    runSteps(doc, [{ command: "target.set", params: { target: "c", select: false } }]);
+    assert.equal(doc.target, undefined);
+    const fails = (params: unknown, re: RegExp) =>
+      assert.throws(
+        () => runSteps(structuredClone(doc), [{ command: "target.set", params }]),
+        (e: unknown) => e instanceof StepError && re.test(e.message),
+      );
+    fails({ target: "c", settings: { className: "X" } }, /c has no setting 'className' \(it has prefix, file;/);
+    fails({ target: "cobol" }, /target/);
+    fails({ target: "c" }, /give select, out, settings, debug_info or trace/);
+  });
+
   it("every command has a description and a closed parameter schema", () => {
     for (const c of AGENT_COMMANDS) {
       assert.ok(c.doc.length > 20, c.id);
@@ -297,6 +368,54 @@ describe("agent simulate", () => {
     const lines = text.split("\n");
     expected.forEach((e, i) => (typeof e === "string" ? assert.equal(lines[i], e) : assert.match(lines[i]!, e)));
     assert.equal(lines.at(-1), "   active: Off");
+  });
+
+  it("keeps the run as a trace that replays, with guard changes and errors as the editor records them", () => {
+    const doc = dimmer();
+    const events = [
+      "eButton",
+      { guards: { is_hot: true } },
+      "eButton",
+      { guards: { is_hot: false } },
+      "eButton",
+      "eNope",
+      "eOff",
+    ];
+    const trace = simulateTrace(doc, events, { model: "dimmer.ufsm", doc: "the dimmer" });
+    assert.deepEqual(trace, {
+      model: "dimmer.ufsm",
+      doc: "the dimmer",
+      steps: [
+        { reset: true, expect: ["lamp_off"], active: ["Off"] },
+        { send: "eButton", expect: ["lamp_low"], active: ["Low"] },
+        { guards: { is_hot: true }, send: "eButton", expect: [], active: ["Low"] },
+        { guards: { is_hot: false }, send: "eButton", expect: ["lamp_high"], active: ["High"] },
+        { send: "eNope", error: "unknown-event" },
+        { send: "eOff", expect: ["lamp_off"], active: ["Off"] },
+      ],
+    });
+    assert.deepEqual(replayTrace(doc, parseTrace(formatTrace(trace))), { passed: true, steps: 6, failures: [] });
+    // the initial guard values are the reset step's
+    const hot = simulateTrace(doc, ["eButton"], { model: "m", guards: { is_hot: true } });
+    assert.deepEqual(hot.steps[0]!.guards, { is_hot: true });
+    // options the run changed go into the trace; the model's own do not
+    const t2 = simulateTrace(doc, ["eButton"], { model: "m", signalQueue: 2, maxMicrosteps: 10000 });
+    assert.deepEqual(t2.options, { signalQueue: 2 });
+    // guard changes after the last event check nothing, so they are left out
+    assert.equal(simulateTrace(doc, ["eButton", { guards: { is_hot: true } }], { model: "m" }).steps.length, 2);
+  });
+
+  it("replays a repository trace and formats what differs", () => {
+    const doc = model("tests/models/test_timers.ufsm");
+    const trace = parseTrace(readFileSync(join(repo, "tests/traces/test_timers.json"), "utf8"));
+    assert.equal(replayTrace(doc, trace).passed, true);
+    trace.steps[0]!.expect = ["wrong"];
+    const r = replayTrace(doc, trace);
+    assert.equal(r.passed, false);
+    assert.match(
+      r.failures[0]!,
+      /^step 0 \(reset\): action trace differs\n {4}expected: wrong\n {4}actual: {3}stop:travel/,
+    );
   });
 });
 
@@ -418,6 +537,67 @@ describe("agent tools", () => {
     assert.match(preview.text, /===== dimmer\.h/);
   });
 
+  it("inspect_machine shows the options and code generator settings that are set", async () => {
+    const host = new MemoryHost();
+    await host.open();
+    const before = ((await callTool(host, "inspect_machine")).content[0] as { text: string }).text;
+    assert.doesNotMatch(before, /^options:|^targets\./m);
+    await callTool(host, "batch", {
+      commands: [
+        { command: "options.set", params: { signal_queue: 8 } },
+        { command: "target.set", params: { target: "python", select: true, out: "gen" } },
+      ],
+    });
+    const after = ((await callTool(host, "inspect_machine")).content[0] as { text: string }).text;
+    assert.match(after, /^machine "dimmer": .*, target python/);
+    assert.match(after, /^options: signalQueue 8$/m);
+    assert.match(after, /^targets\.python: out "gen" \(selected\)$/m);
+  });
+
+  it("simulate as_trace gives trace JSON that run_trace replays on the current machine", async () => {
+    const host = new MemoryHost();
+    await host.open();
+    const t = (r: { content: unknown[] }) => (r.content[0] as { text: string }).text;
+    const json = t(await callTool(host, "simulate", { events: ["eButton", "eButton"], as_trace: true }));
+    const trace = parseTrace(json);
+    assert.equal(trace.model, "dimmer.ufsm", "the model's file name by default");
+    assert.equal(trace.steps.length, 3);
+    assert.equal(json, formatTrace(trace), "in the layout of tests/traces");
+    const named = parseTrace(
+      t(
+        await callTool(host, "simulate", {
+          events: [],
+          as_trace: true,
+          trace_model: "../models/dimmer.ufsm",
+          trace_doc: "starts in Off",
+        }),
+      ),
+    );
+    assert.deepEqual([named.model, named.doc], ["../models/dimmer.ufsm", "starts in Off"]);
+
+    const pass = await callTool(host, "run_trace", { trace: JSON.parse(json) });
+    assert.equal(pass.isError, undefined);
+    assert.equal(t(pass), "passed: 3 steps");
+    // the model path is not read, and may be left out
+    const { model: _, ...noModel } = JSON.parse(json) as Record<string, unknown>;
+    assert.equal(t(await callTool(host, "run_trace", { trace: noModel })), "passed: 3 steps");
+
+    const wrong = JSON.parse(json) as { steps: { expect?: string[]; active?: string[] }[] };
+    wrong.steps[2]!.expect = ["lamp_low"];
+    wrong.steps[2]!.active = ["Off"];
+    const failed = await callTool(host, "run_trace", { trace: wrong });
+    assert.equal(failed.isError, undefined, "a failing trace is a result, not a tool error");
+    assert.match(
+      t(failed),
+      /^failed: 2 differences in 3 steps\nstep 2 \(send eButton\): action trace differs\n {4}expected: lamp_low\n {4}actual: {3}lamp_high\nstep 2 \(send eButton\): 'Off' is not active/,
+    );
+
+    const bad = await callTool(host, "run_trace", { trace: { steps: [{ send: "eButton" }] } });
+    assert.equal(bad.isError, true);
+    assert.match(t(bad), /^not a trace: steps\[0\]: a reset or send step needs `expect`/);
+    assert.equal((await callTool(host, "run_trace", { trace: [] })).isError, true, "an object");
+  });
+
   it("bad arguments and unknown tools are error results", async () => {
     const host = new MemoryHost();
     host.newMachine("m");
@@ -432,5 +612,243 @@ describe("agent tools", () => {
       assert.equal((t.inputSchema as { additionalProperties?: boolean }).additionalProperties, false, t.name);
       assert.ok(t.annotations.title, t.name);
     }
+  });
+});
+
+describe("agent placement and replies (review 2026-11-29)", () => {
+  const t = (r: { content: unknown[] }) => (r.content[0] as { text: string }).text;
+  const boxOf = (doc: UfsmDocument, ref: string) => {
+    const index = indexV1(doc);
+    return vertexBox(index, resolveVertex(index, ref));
+  };
+  const centreY = (b: Box) => b.y + b.h / 2;
+  const centreX = (b: Box) => b.x + b.w / 2;
+
+  it("above and left_of never land on the other side: the band's contents move to make room", () => {
+    const doc = newDocument("m");
+    runSteps(doc, [
+      { command: "state.add", params: { name: "A" } },
+      { command: "transition.add", params: { from: "A", to: "A", on: "eSelf" } },
+      { command: "note.add", params: { text: "about A", below: "A" } },
+      { command: "state.add", params: { name: "B", above: "A" } },
+      { command: "state.add", params: { name: "C", left_of: "A" } },
+    ]);
+    const a = boxOf(doc, "A"),
+      b = boxOf(doc, "B"),
+      c = boxOf(doc, "C");
+    assert.equal(b.y + b.h + 100, a.y, "B is above A at the gap");
+    assert.equal(centreX(b), centreX(a));
+    assert.equal(c.x + c.w + 100, a.x, "C is left of A at the gap");
+    assert.equal(centreY(c), centreY(a));
+    assert.ok(b.y >= 20 && c.x >= 20, "inside the sheet");
+    const note = Object.values(doc.diagram!.notes!)[0]!;
+    assert.ok(note.y > a.y + a.h, "the note moved with A");
+
+    // in a composite state: the state grows, its contents move down, everything stays inside
+    const d = dimmer();
+    runSteps(d, [{ command: "state.add", params: { name: "Mid", in: "On", above: "On/Low", entry: ["x1", "x2"] } }]);
+    const index = indexV1(d);
+    const on = vertexBox(index, resolveVertex(index, "On"));
+    const low = vertexBox(index, resolveVertex(index, "On/Low")),
+      mid = vertexBox(index, resolveVertex(index, "On/Mid"));
+    assert.ok(mid.y + mid.h + 100 <= low.y, "Mid above Low, after it grew for its entry lines");
+    for (const name of ["On/Low", "On/High", "On/Mid", "On/initial"])
+      assert.ok(inside(vertexBox(index, resolveVertex(index, name)), on), name);
+    assert.deepEqual(
+      checkV1(d).filter((x) => x.severity === "error"),
+      [],
+    );
+  });
+
+  it("a reference outside the region with no room is an error, not a placement on the wrong side", () => {
+    const doc = dimmer();
+    assert.throws(
+      () => runSteps(doc, [{ command: "state.add", params: { name: "X", in: "On", above: "Off" } }]),
+      /no room above 'Off' inside On \(it is outside this region\)/,
+    );
+    // a reference inside a state of the region moves with the contents: room is made
+    runSteps(doc, [{ command: "state.add", params: { name: "X", above: "On/Low" } }]);
+    const x = boxOf(doc, "X"),
+      on = boxOf(doc, "On"),
+      low = boxOf(doc, "On/Low");
+    assert.ok(x.y + x.h + 100 <= low.y && x.y + x.h < on.y, "above Low and above On");
+  });
+
+  it("right_of centres exactly on the reference, also when the heights differ", () => {
+    const doc = newDocument("m");
+    runSteps(doc, [
+      { command: "pseudo.add", params: { kind: "initial" } },
+      { command: "state.add", params: { name: "A", right_of: "$0" } },
+      {
+        command: "state.add",
+        params: { name: "B", right_of: "A", entry: ["act_b1", "act_b2", "act_b3", "act_b4", "act_b5"] },
+      },
+      { command: "state.add", params: { name: "C", right_of: "B" } },
+      { command: "state.add", params: { name: "D", right_of: "C", entry: ["act_d1"] } },
+      { command: "state.add", params: { name: "E", entry: ["act_e1", "act_e2", "act_e3"] } },
+      { command: "transition.add", params: { from: "$0", to: "A" } },
+      { command: "transition.add", params: { from: "A", to: "B", on: "e1" } },
+      { command: "transition.add", params: { from: "B", to: "C", on: "e2" } },
+      { command: "transition.add", params: { from: "C", to: "D", on: "e3" } },
+      { command: "transition.add", params: { from: "D", to: "E", on: "e4" } },
+    ]);
+    const ys = ["A", "B", "C", "D", "E"].map((n) => centreY(boxOf(doc, n)));
+    assert.deepEqual(new Set(ys).size, 1, `one centre line: ${ys.join(", ")}`);
+    assert.deepEqual(
+      checkV1(doc).filter((x) => x.code === "route-jog"),
+      [],
+    );
+    // a height the agent gave is kept
+    runSteps(doc, [{ command: "state.add", params: { name: "F", below: "A", h: 90, w: 170 } }]);
+    assert.deepEqual([boxOf(doc, "F").w, boxOf(doc, "F").h], [170, 90]);
+  });
+
+  it("parameters have bounds; max_microsteps is at least 1", () => {
+    const fails = (step: Step, re: RegExp) =>
+      assert.throws(
+        () => runSteps(dimmer(), [step]),
+        (e: unknown) => e instanceof StepError && re.test(e.message),
+      );
+    fails({ command: "state.add", params: { name: "X", right_of: "Off", gap: 1e9 } }, /gap/);
+    fails({ command: "state.add", params: { name: "X", gap: -5, right_of: "Off" } }, /gap/);
+    fails({ command: "state.add", params: { name: "X", at: { x: 1e9, y: 0 } } }, /at\.x/);
+    fails({ command: "state.add", params: { name: "X", w: 5 } }, /w/);
+    fails({ command: "state.add", params: { name: "X", h: 1e6 } }, /h/);
+    fails({ command: "vertex.move", params: { vertex: "Off", dx: 1e9 } }, /dx/);
+    fails({ command: "vertex.move", params: { vertex: "Off", x: -10 } }, /x/);
+    fails({ command: "vertex.resize", params: { vertex: "Off", w: 1e9 } }, /w/);
+    fails({ command: "options.set", params: { max_microsteps: 0 } }, /max_microsteps/);
+    const doc = dimmer();
+    runSteps(doc, [{ command: "options.set", params: { max_microsteps: 1 } }]);
+    assert.equal(doc.options?.maxMicrosteps, 1);
+  });
+
+  it('the string guard "in:$N" names the state step N created; "root" always means the root region', () => {
+    const doc = dimmer();
+    const out = runSteps(doc, [
+      { command: "state.add", params: { name: "root", below: "Off" } },
+      { command: "transition.add", params: { from: "Off", to: "$0", on: "eGo", guard: ["!in:$0", "in:On"] } },
+      { command: "state.add", params: { name: "Z", in: "root" } },
+    ]);
+    const index = indexV1(doc);
+    const tr = doc.machine.transitions.find((x) => x.id === out.results[1]!.id)!;
+    assert.deepEqual(tr.guard, [{ in: out.results[0]!.id, not: true }, { in: resolveVertex(index, "On") }]);
+    assert.equal(index.vertices.get(out.results[2]!.id!)!.region.id, doc.machine.root.id);
+    assert.match(out.results[2]!.text, /"root" always means it; .*in: "s\d+"/);
+  });
+
+  it("transition.layout reset makes a route automatic; vertex.move and inspect_machine show pinned ends", async () => {
+    const host = new MemoryHost();
+    await host.open();
+    const doc = host.m!.doc;
+    const index = indexV1(doc);
+    const t2 = doc.machine.transitions.find(
+      (x) => x.from === resolveVertex(index, "Off") && x.to === resolveVertex(index, "On"),
+    )!;
+    const off = vertexBox(index, t2.from);
+    setEdgeEnd(doc, t2.id, "from", { x: off.x + off.w, y: off.y + 20 });
+    const ins = t(await callTool(host, "inspect_machine"));
+    assert.match(ins, new RegExp(`${t2.id} {2}Off -> On {2}eButton {2}\\(pinned: from right 20\\)`));
+    const moved = t(
+      await callTool(host, "batch", { commands: [{ command: "vertex.move", params: { vertex: "Off", dy: 100 } }] }),
+    );
+    assert.match(
+      moved,
+      new RegExp(`${t2.id} \\(pinned: from right 20\\) keeps its ends .*transition.layout \\{reset: true\\}`),
+    );
+    // route: s leaves an S route alone; reset clears what was pinned
+    await callTool(host, "batch", {
+      commands: [{ command: "transition.layout", params: { transition: t2.id, route: "s" } }],
+    });
+    assert.ok(
+      host.m!.doc.diagram!.transitions[t2.id]!.route === "s" && "from" in host.m!.doc.diagram!.transitions[t2.id]!,
+    );
+    const reset = t(
+      await callTool(host, "batch", {
+        commands: [{ command: "transition.layout", params: { transition: t2.id, reset: true } }],
+      }),
+    );
+    assert.match(reset, new RegExp(`laid out ${t2.id}: S route, automatic`));
+    assert.deepEqual(host.m!.doc.diagram!.transitions[t2.id], { route: "s" });
+    assert.doesNotMatch(t(await callTool(host, "inspect_machine")), /pinned/);
+    // a free route goes back to automatic too
+    const free = t(
+      await callTool(host, "batch", {
+        commands: [
+          { command: "transition.layout", params: { transition: t2.id, route: "free" } },
+          { command: "transition.layout", params: { transition: t2.id, reset: true } },
+        ],
+      }),
+    );
+    assert.match(free, /0: laid out t\d+: free route\n1: laid out t\d+: S route, automatic/);
+  });
+
+  it("many new readability warnings are one line; errors and other warnings stay listed", async () => {
+    const host = new MemoryHost();
+    host.newMachine("m");
+    const r = t(
+      await callTool(host, "batch", {
+        commands: ["A", "B", "C", "D"].map((name, i) => ({
+          command: "state.add",
+          params: { name, at: { x: 40 + 10 * i, y: 40 + 10 * i } },
+        })),
+      }),
+    );
+    assert.match(r, /new: warning no-initial/);
+    assert.match(
+      r,
+      /new: \d+ readability warnings \(states-too-close \d+[^)]*\): run layout\.region on the region, then look at a screenshot/,
+    );
+    assert.doesNotMatch(r, /new: warning states-too-close/);
+    assert.match(t(await callTool(host, "inspect_machine")), /warning states-too-close/, "inspect lists them all");
+  });
+
+  it("batch and call_command with machine refuse to edit another machine", async () => {
+    const host = new MemoryHost();
+    await host.open();
+    const step = { command: "state.add", params: { name: "Extra" } };
+    const n = indexV1(host.m!.doc).vertices.size;
+    const wrong = await callTool(host, "batch", { commands: [step], machine: "other" });
+    assert.equal(wrong.isError, true);
+    assert.match(
+      t(wrong),
+      /^the current machine is "dimmer" \(file \/x\/dimmer\.ufsm\), not "other"; nothing was changed/,
+    );
+    const one = await callTool(host, "call_command", { id: "state.add", params: { name: "X" }, machine: "other" });
+    assert.equal(one.isError, true);
+    assert.equal(indexV1(host.m!.doc).vertices.size, n);
+    for (const machine of ["dimmer", "/x/dimmer.ufsm", "dimmer.ufsm"])
+      assert.equal(
+        (await callTool(host, "batch", { commands: [step], machine, dry_run: true })).isError,
+        undefined,
+        machine,
+      );
+    assert.equal(
+      (await callTool(host, "call_command", { id: "state.add", params: { name: "X" }, machine: "dimmer" })).isError,
+      undefined,
+    );
+  });
+
+  it("timers read as 'timer name (id): after 30 s -> event'; a single named region is named by its path", async () => {
+    const host = new MemoryHost();
+    await host.open();
+    const r = t(
+      await callTool(host, "batch", {
+        commands: [
+          { command: "timer.add", params: { state: "On/High", event: "eCool", after: 30, unit: "s" } },
+          { command: "timer.add", params: { state: "Off", event: "ePoll", every: 500, unit: "ms", name: "poll" } },
+          { command: "region.set", params: { region: "On", name: "Level" } },
+        ],
+      }),
+    );
+    assert.match(r, /2: region On\/Level \(r\d+\)/);
+    const ins = t(await callTool(host, "inspect_machine"));
+    assert.match(ins, /timer timer1 \(tm\d+\): after 30 s -> eCool/);
+    assert.match(ins, /timer poll \(tm\d+\): every 500 ms -> ePoll/);
+    assert.doesNotMatch(ins, /t\//);
+    const index = indexV1(host.m!.doc);
+    const level = resolveRegion(index, "On/Level");
+    assert.ok("region" in level && level.region.name === "Level");
+    assert.equal(vertexPath(index, resolveVertex(index, "On/Level/Low")), "On/Low");
   });
 });

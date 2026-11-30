@@ -15,7 +15,7 @@ new state is 160×80 and grows for a long name or for its entry and exit lines. 
 1. **One direction of flow per region.** The happy path runs left to right (or top to bottom when it is a long
    chain). Pick one direction for each region and keep it. Readers expect time to move right or down.
 2. **The happy path is a straight line.** Put its states in a row (same centre height) or a column (same centre
-   x), in the order they are visited, 100 units apart. `right_of` and `below` do this.
+   x), in the order they are visited, 100 units apart. `layout.region` does this.
 3. **The initial state comes first**, top-left of its region, with its target right of or below it.
 4. **Exceptions branch to one side.** Error and timeout states go below the main line (or to the right of a
    column), and transitions back to an earlier state run along the other side. Once forward transitions are on one
@@ -48,8 +48,10 @@ new state is 160×80 and grows for a long name or for its entry and exit lines. 
 
 ## Transitions and labels
 
-14. **Prefer S routes** (the default). They route themselves, and their ends attach automatically. Use
-    `transition.layout {"reset_label": true}` after moving states, so the label goes back next to its line.
+14. **Prefer S routes** (the default). They route themselves, and their ends attach automatically, unless something
+    pinned them: `layout.region` pins the ends of lines it runs around other states. After moving a state, put each
+    line `vertex.move`'s reply names back to fully automatic (ends, jog and label):
+    `transition.layout {"transition": "t4", "reset": true}`.
 15. **Short labels.** A label shows `event [guard] / actions`. Two or three items read well. Move longer action lists
     into the target's entry actions, or into a well-named action.
 16. **Two transitions between the same pair of states** (there and back) read best with the states side by side, so
@@ -66,6 +68,50 @@ new state is 160×80 and grows for a long name or for its entry and exit lines. 
     `has_credit`.
 
 ## Check your work
+
+The design rule check measures some of this for you: every batch reply lists new findings. They are warnings, never
+errors, but a finished diagram has none of them:
+
+Before `layout.region` most of these come from the provisional placement; read them after it.
+
+| Finding | What to do |
+|---|---|
+| `outside-frame`: something past the sheet's edge | See "Fixing a layout" below. |
+| `title-block`: something on the title block | Move it, or make the sheet roomier as for `outside-frame`. |
+| `label-overlap`: two labels on top of each other | Move one of the states, so the two lines (and their labels) get apart. |
+| `label-over-state`: a label running into a state, often its own target | Move the states further apart (`vertex.move`), or shorten the label (move actions into entry actions). |
+| `route-jog`: a line that steps sideways a little | Line the two states up (same centre height, or same centre x). |
+| `line-through-state`: a line drawn through a state that is not one of its ends | Move the state out of the way, or the ends so the line has a clear path; an S route goes straight between facing sides, so put the two states side by side with nothing between them. If the line loops around for no reason, its ends are pinned: reset it (rule 14). |
+| `lines-overlap`: two lines drawn on top of each other for a stretch, so a reader cannot tell which goes where | Give them different ends: move one of the states, or reset a line whose ends are pinned (rule 14). Two lines between the same states run as parallel straight lines when the facing sides overlap enough. |
+| `line-over-label`: a line running through another transition's label | Move a state so the line takes another way, or the label's transition so its label moves with it; a label placed by hand goes back next to its own line with `transition.layout {"transition": "...", "reset_label": true}`. |
+| `label-across-border`: a label drawn across the border of a state around its transition, half inside and half outside | Make room for the label on one side: move the inner state away from the border, or lay the composite out again (`layout.region`); else shorten the label. |
+| `states-too-close`: two states less than 20 apart, or over each other | Move one of them (`vertex.move`); leave 100 along the flow. A composite that grew over a neighbour is fixed by `layout.region`. |
+| `actions-clipped`: a state too small for its action lines | `state.fit {"state": "..."}`, or `layout.region`. |
+
+The check does not see everything. Look on the screenshot for lines crossing each other (not reported: often
+unavoidable), a line cutting straight across one line of a label's text, a line running through a composite's name,
+and a line that loops around its own source or target.
+
+## Fixing a layout
+
+`layout.region` (the root by default, inner regions too) puts each region's states in columns along the flow from
+the initial state, sizes states and composites, leaves room for every label (wrapping long ones) and routes the
+lines; transitions back to an earlier state run in lanes beside the row. It also fits the paper: a long cycle is
+folded into two rows (out along one, back along the other), a region may be turned top to bottom, and an error state
+entered from a composite or from several states on the same event goes below the main line, not at its end.
+
+Its reply says, per sheet, how big the drawing is against the paper's drawing area and whether it fits. When a sheet
+still does not fit, the reply names what would: put the widest composite on its own sheet
+(`region.set {"region": "Established", "own_sheet": true}`) or take a bigger paper (`machine.set {"paper": "A3"}`),
+then run `layout.region {}` again. The layout never changes the paper or the sheets itself.
+
+After the layout, fix what remains by hand. The layout pins some line ends (lanes, straight parallel lines); after
+moving a state, `vertex.move`'s reply names the lines that kept pinned ends: `transition.layout {"transition": "t4",
+"reset": true}` makes such a line automatic again. Positions are absolute on each sheet (`inspect_machine` gives
+every box as `[x,y wxh]` and shows pinned ends); compute moves from those. Running `layout.region` again replaces
+every position in the region, so make it the last automatic step before the hand fixes.
+
+## Looking at it
 
 Take a `screenshot` of every sheet and look at it the way a reviewer would:
 

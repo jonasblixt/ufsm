@@ -20,16 +20,18 @@ sheet is not done. Read `style-guide.md` (skill_reference `{"file": "style-guide
    drawing. Use a composite state wherever several states share a reaction (one transition `eOff` from `On`
    replaces one from each of its children).
 2. **Open or start.** Call `open` with a path, or `new_machine`, then `inspect_machine`.
-3. **Build in a few batches, one region at a time.** For each region, add its initial state first, then the states
-   in happy-path order, each placed `right_of` (or `below`) the previous one. Then add the transitions. Composite
-   states grow by themselves to fit what you put in them.
-4. **Read the problems after every batch.** Each batch reports the design rule check's new findings. Fix errors
-   before going on: an error means the machine cannot run or generate code.
-5. **Simulate.** Run each scenario with `simulate` (happy path, every error path, the history and timer cases) and
+3. **Build the behaviour in a few batches, one region at a time.** For each region, add its initial state first, then
+   the states in happy-path order, then the transitions, timers and internal transitions. Don't spend effort on
+   positions: step 5 replaces them. Until then the batch replies list many readability warnings (lines through
+   states, labels over states, a composite grown over its neighbour); ignore those, but fix every **error** at once:
+   an error means the machine cannot run or generate code.
+4. **Simulate.** Run each scenario with `simulate` (happy path, every error path, the history and timer cases) and
    compare the enters, exits and action calls with what you planned. Guards are false unless you set them.
-6. **Look at it.** `screenshot` a sheet and check it against the style guide: one direction of flow, no crossing
-   lines, no labels on top of each other, nothing outside the frame. Fix with `vertex.move`, `vertex.resize`,
-   `transition.layout` or by moving a crowded region to its own sheet (`region.set {own_sheet: true}`).
+5. **Lay it out.** Run `layout.region {}` once, after the whole machine is built: it lays out the root and every
+   region inside it. Then `screenshot` every sheet (`inspect_machine` lists them) and read the warnings.
+6. **Fix what remains, by hand.** The usual cases are a machine wider than the sheet (`outside-frame`) and an error
+   state put at the end of the main row; the style guide's "Fixing a layout" says what to do for each. Don't run
+   `layout.region` again after fixing by hand: it replaces every position in the region.
 7. **Save** (`save`), and `generate` when asked.
 
 ## Commands
@@ -64,6 +66,30 @@ sheet is not done. Read `style-guide.md` (skill_reference `{"file": "style-guide
   leave the state. `timer.add` adds a timer that starts on entry and sends its event. `delete` removes elements with
   their contents.
 
+A composite state with two orthogonal regions, history in one of them, a timer and an internal transition (a
+fragment: the root still needs its initial state):
+
+```json
+{"commands": [
+  {"command": "state.add", "params": {"name": "On"}},
+  {"command": "region.add", "params": {"state": "On", "name": "Playback"}},
+  {"command": "region.add", "params": {"state": "On", "name": "Volume"}},
+  {"command": "pseudo.add", "params": {"kind": "shallow-history", "in": "On/Playback"}},
+  {"command": "state.add", "params": {"name": "Stopped", "in": "On/Playback"}},
+  {"command": "transition.add", "params": {"from": "$3", "to": "On/Playback/Stopped"}},
+  {"command": "pseudo.add", "params": {"kind": "initial", "in": "On/Volume"}},
+  {"command": "state.add", "params": {"name": "Unmuted", "in": "On/Volume"}},
+  {"command": "transition.add", "params": {"from": "$6", "to": "On/Volume/Unmuted"}},
+  {"command": "internal.add", "params": {"state": "On/Volume/Unmuted", "on": "eVolUp", "do": ["volume_up"]}},
+  {"command": "timer.add", "params": {"state": "On/Playback/Stopped", "event": "eIdleTimeout", "after": 5, "unit": "min"}},
+  {"command": "layout.region", "params": {}}
+]}
+```
+
+The history state takes the place of the initial state (a region has one or the other); its transition names the
+default state, entered the first time. A timer only sends its event: add the transition (or internal transition) on
+that event as well.
+
 ## Semantics to keep in mind
 
 - Entering a composite state enters its region at the initial state (or a history state). Every region of a
@@ -79,3 +105,4 @@ sheet is not done. Read `style-guide.md` (skill_reference `{"file": "style-guide
 - A state name is free text but must be unique in its region; give states short names (a word or two).
 - Long action lists on a transition make wide labels. Move them into the target's entry actions when they belong
   there.
+- `simulate` starts with a reset, which stops every timer (a `stop` line per timer): that is expected.

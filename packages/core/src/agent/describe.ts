@@ -7,9 +7,10 @@
  * agent reads it more easily and in fewer tokens than the file itself; every line names ids, which every command takes.
  */
 import type { Diagnostic } from "../check/diagnostic";
-import type { Id, Region, Vertex } from "../format/model";
+import type { Id, Region, UfsmDocument, Vertex } from "../format/model";
+import { OPTION_DEFAULTS, OPTION_KEYS, selectedTarget } from "../format/options";
 import { declName, type DocIndex } from "../model/doc-index";
-import { actionLabel, internalTransitionLabel, timerLabel, transitionLabel } from "../model/labels";
+import { actionLabel, internalTransitionLabel, transitionLabel } from "../model/labels";
 import { isOffPage, vertexBox } from "../diagram/geometry";
 import { locate, locationText, paperOf, sheetInfo, sheets } from "../diagram/sheet";
 import { declUses } from "../edit/props";
@@ -41,7 +42,10 @@ function vertexLine(index: DocIndex, v: Vertex, layout: boolean): string {
     if (v.entry?.length) parts.push(`entry: ${v.entry.map((a) => actionLabel(index, a)).join(", ")}`);
     if (v.exit?.length) parts.push(`exit: ${v.exit.map((a) => actionLabel(index, a)).join(", ")}`);
     for (const t of v.internal ?? []) parts.push(`internal ${t.id}: ${internalTransitionLabel(index, t)}`);
-    for (const t of v.timers ?? []) parts.push(`timer ${t.id}: ${timerLabel(index, t)}`);
+    for (const t of v.timers ?? [])
+      parts.push(
+        `timer ${t.name} (${t.id}): ${t.every !== undefined ? `every ${t.every}` : `after ${t.after}`} ${t.unit} -> ${declName(index, t.event)}`,
+      );
   }
   return parts.join("  ");
 }
@@ -71,6 +75,9 @@ export function describeMachine(index: DocIndex, findings: readonly Diagnostic[]
   out.push(
     `machine ${JSON.stringify(doc.name)}: paper ${paperOf(index)}, ${sheetList.length} sheet${sheetList.length === 1 ? "" : "s"}${doc.target ? `, target ${doc.target}` : ""}${file}`,
   );
+  if (doc.options && Object.keys(doc.options).length) out.push(modelSettingsText(doc, false));
+  for (const [name, set] of Object.entries(doc.targets ?? {}))
+    if (Object.keys(set).length) out.push(targetSettingsText(doc, name, false));
   if (layout)
     out.push("coordinates: absolute on each sheet, grid 10, x right, y down; [x,y wxh] is a box's top-left and size");
   if (opts.selection?.length)
@@ -92,7 +99,8 @@ export function describeMachine(index: DocIndex, findings: readonly Diagnostic[]
   out.push("", `transitions (${transitions.length}):`);
   for (const t of transitions) {
     const label = transitionLabel(index, t);
-    const route = doc.diagram?.transitions[t.id]?.route === "s" ? "" : "  (free route)";
+    const pins = routeText(index, t.id);
+    const route = pins ? `  (${pins})` : "";
     out.push(
       `  ${t.id}  ${vertexPath(index, t.from)} -> ${vertexPath(index, t.to)}${label ? `  ${label}` : ""}${route}`,
     );
@@ -118,6 +126,59 @@ export function describeMachine(index: DocIndex, findings: readonly Diagnostic[]
 
   out.push("", problemsText(index, findings));
   return out.join("\n");
+}
+
+/**
+ * What of a transition's route is not automatic: `free route`, or the stored parts of an S route
+ * (`pinned: from right 40, to left 20, jog, label`). Empty for a fully automatic S route.
+ */
+export function routeText(index: DocIndex, transitionId: Id): string {
+  const e = index.doc.diagram?.transitions[transitionId];
+  if (!e) return "";
+  if (e.route !== "s") return "free route";
+  const pins = [
+    ...(e.from ? [`from ${e.from.side} ${e.from.offset}`] : []),
+    ...(e.to ? [`to ${e.to.side} ${e.to.offset}`] : []),
+    ...(e.jog ? ["jog"] : []),
+    ...(e.label ? ["label"] : []),
+  ];
+  return pins.length ? `pinned: ${pins.join(", ")}` : "";
+}
+
+/** Whether a transition has ends that do not follow its vertices automatically (pinned S ends, or a free route). */
+export function hasFixedEnds(index: DocIndex, transitionId: Id): boolean {
+  const e = index.doc.diagram?.transitions[transitionId];
+  return !!e && (e.route !== "s" || !!e.from || !!e.to);
+}
+
+/**
+ * The `options` section as one line: `options: signalQueue 8, trace true`. With `all`, the unset ones too, marked
+ * `(default)`.
+ */
+export function modelSettingsText(doc: UfsmDocument, all = true): string {
+  const set = doc.options ?? {};
+  const parts = OPTION_KEYS.filter((k) => all || set[k] !== undefined).map((k) =>
+    set[k] !== undefined ? `${k} ${set[k]}` : `${k} ${OPTION_DEFAULTS[k]} (default)`,
+  );
+  return `options: ${parts.length ? parts.join(", ") : "all default"}`;
+}
+
+/**
+ * One code generator's settings as one line: `targets.c: prefix "dimmer_", out "gen", trace true (selected)`. With
+ * `selection`, whether the machine generates with it.
+ */
+export function targetSettingsText(doc: UfsmDocument, target: string, selection = true): string {
+  const set = Object.entries(doc.targets?.[target] ?? {});
+  const parts = set.map(([k, v]) => `${k} ${JSON.stringify(v)}`);
+  const selected = selectedTarget(doc) === target;
+  const sel = selected
+    ? doc.target === target
+      ? " (selected)"
+      : " (used: the machine selects no target, so C)"
+    : selection
+      ? ` (not selected: the machine generates ${selectedTarget(doc)})`
+      : "";
+  return `targets.${target}: ${parts.length ? parts.join(", ") : "nothing set (the generator's defaults)"}${sel}`;
 }
 
 /** One element by id, as `kind "name" (id)`. */

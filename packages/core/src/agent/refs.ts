@@ -4,7 +4,8 @@
 /**
  * How an agent names things. Elements by id (`s3`, `r1`, `t4`) or by path: state names from the root down, separated
  * by `/` (`On/Dimming`). A pseudo state is matched by its name or, when it has none, by its kind (`On/initial`). When
- * a state has several regions, a segment may name the region (`Door/Lock/Locked`). A single segment matches anywhere
+ * a state has several regions, a segment may name the region (`Door/Lock/Locked`); the only region of a state may be
+ * named the same way (`On/Playback`) where no state inside it has that name. A single segment matches anywhere
  * in the machine when the name is unique. Declarations are named by their name; a name that is not declared yet is
  * declared on first use (the step reports it).
  */
@@ -36,12 +37,16 @@ export function vertexPath(index: DocIndex, id: Id): string {
   return parts.join("/");
 }
 
-/** The path of a region: its owner's path, plus its own name when the owner has several regions; "root" for the root. */
+/**
+ * The path of a region: its owner's path, plus its own name when it has one or the owner has several regions (then
+ * its id when it has no name); "root" for the root. resolveRegion reads it back.
+ */
 export function regionPath(index: DocIndex, id: Id): string {
   const info = index.regions.get(id);
   if (!info?.owner) return "root";
   const p = vertexPath(index, info.owner.id);
-  return (info.owner.regions?.length ?? 0) > 1 ? `${p}/${info.region.name ?? info.region.id}` : p;
+  if (info.region.name !== undefined && info.region.name !== "") return `${p}/${info.region.name}`;
+  return (info.owner.regions?.length ?? 0) > 1 ? `${p}/${info.region.id}` : p;
 }
 
 const matches = (v: Vertex, seg: string): boolean =>
@@ -83,6 +88,12 @@ function walk(index: DocIndex, ref: string): Step {
         continue;
       }
       found = findIn(s.regions, seg);
+      // the only region of a state may be named too (regionPath writes it), after the states in it
+      const only = s.regions.length === 1 ? s.regions[0]! : undefined;
+      if (found.length === 0 && only && (only.name === seg || only.id === seg)) {
+        cur = { kind: "region", region: only };
+        continue;
+      }
     }
     const where = segs.slice(0, i + 1).join("/");
     if (found.length === 0) throw new AgentError(`no state or pseudo state '${where}'`);
@@ -111,7 +122,8 @@ export function resolveState(index: DocIndex, ref: string): State {
 
 /**
  * The region `ref` names: a region id, `root`, a path ending in a region name, or a state with exactly one region.
- * A state without regions gives `{ state }`: the caller may add a region to it.
+ * A state without regions gives `{ state }`: the caller may add a region to it. `root` (and `/`) always mean the root
+ * region, also when a state is named root: such a state is named by its id or a longer path.
  */
 export function resolveRegion(index: DocIndex, ref: string | undefined): { region: Region } | { state: State } {
   const r = ref?.trim() ?? "";
