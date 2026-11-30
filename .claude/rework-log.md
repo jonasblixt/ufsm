@@ -776,3 +776,29 @@ Measured over the 21 valid legacy models (864 KB):
   dejavu-fonts-ttf 2.37.3, @ufsm/editor; CLI tsconfig gets the DOM lib (types only). Tests: cli render.test.ts (font
   advances against known hmtx values, measure, SVG/PNG proportions, sheets, export, headless screenshot through
   callTool), core boundaries (the drawing entry's reach). `ufsm export examples/dimmer.ufsm -o x.png` takes ~1.2 s cold.
+- 2026-11-29 Version 0.12.0 set everywhere docs/releasing.md lists (not committed or tagged yet). A4a (branch `mcp`):
+  `check/readability.ts` + boundary exception; `diagram/label-text.ts` split out of label-layout (geometry needs the
+  label text layout without a cycle); geometry `straightenFacing`, `alignLoneEnds`, `placedLabel` (labelSide for straight
+  pairs, lift for wrapped labels); agent `recentre`. Measured on 41 models: 11 label-overlap, 37 label-over-state, 0
+  route-jog (was 4), examples clean. Tests: route.test (two expectations updated to the new routing, four new cases),
+  v1.test readability block.
+  Also: the editor's own model had two real findings (Zoom -> Tools' label over Tools' action block, Idle -> Pressed's
+  over Pressed): fixed by moving one label 20 down and narrowing the other's wrap width to 90 (searched for the
+  nearest clean label place; written by serializeV1; generated code unchanged). `rasterize` no longer lets resvg's
+  free() hide a render error (a resvg panic, "unreachable", leaves later renders working; found with a hand-cropped SVG).
+- 2026-11-30 A4b and A5 with five subagents in one working tree (disjoint files; backup of the uncommitted work in the
+  scratchpad first): readability rules + label spacing (line-through-state 18 and states-too-close 0 findings on
+  tests/models, examples and editor.ufsm clean), auto-layout (~1300 lines, 26 tests), editor agent experience (marker,
+  selection after a batch, save refusal; found the History.edit bug: fixed in history.ts with a test that fails
+  without it), options/target commands + trace tools + user theme headless, `ufsm mcp setup` (12 tests; real configs
+  verified untouched). Integrated: Settings › Agents client count, docs/mcp.md (setup, tools, editor behaviour),
+  style guide table of findings, browser checks for Tidy Up. All suites green: core 743, editor 121, cli 29, browser
+  478, clippy clean.
+- 2026-11-30 Second round: an evaluator agent built a coffee machine, TCP, media player and traffic light through the
+  headless server using only the guides (all simulated right; hand drawings unreadable; layout.region good but 3 of 4
+  off A4) and rewrote SKILL.md/style-guide.md; a reviewer agent read the branch (25 findings: socket leak and local
+  DoS in agents.rs, agent save over non-model files, double tabs, layout drift, server killed by a null line, JSONC
+  comments lost by setup, ...). Third round, five agents on disjoint files fixed them and the evaluator's top items
+  (paper-aware layout with folding, exceptions below, reset of pinned ends, quieter replies, three more rules).
+  Integrated: labels fit their composite (roomForLabel), new codes in the reply summary and layout tests, Tidy Up
+  reports misfits, guides updated. All green: core 767, editor 121, cli 40, Rust 4, browser 487, clippy clean.

@@ -396,14 +396,46 @@ Goal (Jonas): an experience like SolidCraft's MCP, and diagrams that agents draw
 - [ ] A3 follow-ups: headless pictures use the default theme (light gruvbox), not the user's settings.json theme; the
       CLI now depends on the editor workspace for drawing: move render/svg/theme/hit into a package of their own if a
       third user appears; the single-binary CLI must embed the wasm and the fonts (and the DejaVu licence)
-- [ ] A4 Readability (seen in the first headless screenshot, 2026-11-29: a guard/action label running into the target
-      state and over the return label; a state placed beside another, then made taller by its exit actions, so the S
-      route between them kinks; place relative to the final size): design rule warnings for what makes a diagram hard to read (label overlaps, a line through a
-      state, crossings per region, spacing under N, fan-out, a region too dense for its sheet), reported by the batch
-      replies and the Problems tab; then automatic layout of a region (layered, per region, composites sized bottom-up;
-      `layout.region` command and an editor Tidy command)
-- [ ] A5 Polish: `ufsm mcp setup` (writes only its own entry, as SolidCraft's), the editor's agent cursor/activity in the
-      status bar, long calls (`pending`), measure the style guide against Claude-drawn models and tighten it
+- [x] A4a First readability rules and routing fixes (2026-11-29): `check/readability.ts` (`label-overlap`,
+      `label-over-state` incl. the own ends, `route-jog`), measured on every repo model (examples clean; the hand-made
+      test models' findings checked by eye); S routes between facing sides run straight (ends spread over the sides'
+      overlap; a lone end lines up with its partner); a straight pair's labels on the outer sides; wrapped labels lifted
+      off their line; `state.add` re-centres a grown state on the neighbour it was placed beside
+- [x] A4b (2026-11-30, with subagents): rules `line-through-state` and `states-too-close` (crossings, fan-out and dense
+      regions measured and rejected: they fire on diagrams that read fine, editor.ufsm has 227 crossing pairs); label
+      items single-spaced and a wrapping bug fixed (the item starting a wrapped line was not counted); automatic layout
+      `edit/auto-layout.ts` (layered: ranks by longest path with DFS back-edges, barycenter order, lanes, label-sized
+      gaps, composites bottom-up, S routes with a repair pass), agent command `layout.region`, Edit › Tidy Up / Tidy Up
+      Top to Bottom
+- [x] A4c (2026-11-30, second and third rounds: an evaluator agent drew four machines through the headless server,
+      a reviewer agent read the branch): layout fits the paper (long cycles folded into two rows, a region turned,
+      exception states below the main line, long labels wrapped, a second run is a fixed point; the reply reports
+      size against the drawing area and what would make it fit), editor Tidy Up says when a sheet does not fit; rules
+      `lines-overlap`, `line-over-label`, `label-across-border`; routing fixes (3+ facing routes, U routes in
+      route-jog, zero-size boxes, pinned ends kept clear); agent placement fixes (above/left_of on the right side,
+      exact centring, labels fit their composite), `transition.layout {reset}`, pinned ends shown, quieter batch
+      replies, a `machine` guard on batch/call_command, bounds on coordinates
+- [ ] A4 follow-ups: a hub with many successors (canvas sheet 4) does not fit any paper (wrap a hub's successors into
+      columns); folded rows share column widths; an odd number of folded ranks closes with an L; the editor model laid
+      out automatically is still worse than by hand (12 warnings); notes and frames do not move with the layout;
+      `line-over-label` ignores a line straight across one text line (two real cases in editor.ufsm: Jonas to decide
+      whether to report them and move those labels); the hand-made test models could be tidied
+- [x] A5 (2026-11-30, with subagents): `ufsm mcp setup` / `remove` (Claude Code, Claude Desktop, Cursor, VS Code; only
+      the `ufsm` entry changes, byte-exact elsewhere via a position-keeping JSON(C) reader, `.ufsm-setup.bak` never overwritten, atomic, refuses a file
+      that changed meanwhile); "Agent" marker in the status bar (shell counts clients, event `agent-clients`), the count
+      in Settings › Agents; a batch selects what it changed; an agent cannot save over a file open in another tab;
+      `options.set`, `target.set`, `simulate {as_trace}`, `run_trace`; headless pictures and `ufsm export` in the
+      user's theme; `pending`/`cancel` judged unnecessary (calls are short, the shell times out at 300 s);
+      History.edit no longer leaves an edit open when its recipe throws (found by the editor agent)
+- [x] A5b (2026-11-30, review fixes): agent channel closes every connection, hello within 5 s / 4 kB, only authenticated
+      clients count (8) plus 16 pending handshakes, Rust unit tests; editor refuses non-.ufsm open/save, one path
+      comparison (no double tabs), serialized enable/disable; setup keeps JSONC comments (token-level check), backup
+      `.ufsm-setup.bak` before the last check and never overwritten, BOM kept, Store/APPDATA Claude Desktop folder by
+      which has a config; server survives malformed lines and answers ping/initialize outside the queue; headless
+      generated names checked and saves atomic
+- [ ] A5 follow-ups: Jonas to check `setup` against the clients (CLAUDE_CONFIG_DIR handling, Claude Desktop's MSIX
+      folder) and try the Agent marker in `npm run dev`; setup registers the absolute node path (re-run after a Node
+      upgrade); VS Code Insiders and profiles are not covered
 
 ### Open questions
 - Event parameters, machine variables, expression guards (`&&`/`||`/`!`)? Guards are bool-only
