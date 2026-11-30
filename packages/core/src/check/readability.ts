@@ -18,6 +18,8 @@
  *                     a text line; straight across one is not reported)
  *   label-across-border  a transition label drawn across the border of a state around its ends (label-over-state
  *                     covers every other state)
+ *   line-along-border a transition's line drawn along a state's border, or through a composite state's name, for a
+ *                     stretch (around its own ends too): it reads as part of the frame, and the name is crossed out
  *
  * Not rules, measured on the repo models: crossing lines (the editor's own model crosses long parallel lines by
  * design), the number of transitions at a state and the share of a region its states fill (both are high on diagrams
@@ -27,8 +29,14 @@ import { GRID, type Id, type Region, type Transition } from "../format/model";
 import { ancestors, commonRegion, vertexName, type DocIndex } from "../model/doc-index";
 import { edgeGeometry, sheetOfRegion, sheetOfVertex, vertexBox, type Box, type Point } from "../diagram/geometry";
 import { estimateLabelWidth, layoutTransitionLabel } from "../diagram/label-text";
+import { HEADER } from "../diagram/action-block";
 import { transitionLabel } from "../model/labels";
 import type { Diagnostic } from "./diagnostic";
+
+/** A line this close to a state's border, parallel to it, runs along it ... */
+const ALONG_BORDER = 6;
+/** ... and is reported when it does so for longer than this (a line ending at a corner touches it briefly). */
+const ALONG_BORDER_MIN = 2 * GRID;
 
 /** How far two labels must overlap on both axes before it counts (labels are measured with an estimated font). */
 const OVERLAP_MIN = 4;
@@ -341,6 +349,45 @@ export function checkReadability(index: DocIndex): Diagnostic[] {
       warn(
         "label-across-border",
         `the label of ${name(index, d.t)} is drawn across the border of '${vertexName(index, hit)}'; move it inside or outside the state`,
+        d.t.id,
+      );
+  }
+
+  // ---- lines along a state's border, or through a composite state's name
+  for (const d of drawn) {
+    const along = (bySheet.get(d.sheet) ?? []).filter((v) => {
+      const vx = index.vertices.get(v)!.vertex;
+      if (vx.kind !== "state") return false;
+      const b = vertexBox(index, v);
+      const composite = (vx.regions?.length ?? 0) > 0;
+      const bands: { r: Box; horizontal: boolean }[] = [
+        {
+          r: { x: b.x, y: b.y - ALONG_BORDER, w: b.w, h: (composite ? HEADER : 0) + 2 * ALONG_BORDER },
+          horizontal: true,
+        },
+        { r: { x: b.x, y: b.y + b.h - ALONG_BORDER, w: b.w, h: 2 * ALONG_BORDER }, horizontal: true },
+        { r: { x: b.x - ALONG_BORDER, y: b.y, w: 2 * ALONG_BORDER, h: b.h }, horizontal: false },
+        { r: { x: b.x + b.w - ALONG_BORDER, y: b.y, w: 2 * ALONG_BORDER, h: b.h }, horizontal: false },
+      ];
+      return bands.some(({ r, horizontal }) => {
+        let n = 0;
+        for (let k = 0; k + 1 < d.points.length; k++) {
+          const p = d.points[k]!,
+            q = d.points[k + 1]!;
+          // a segment parallel to the border (a slanting line meets it at an angle and crosses it)
+          if (horizontal ? p.y === q.y && p.x !== q.x : p.x === q.x && p.y !== q.y) n += lengthInside(p, q, r);
+        }
+        return n > ALONG_BORDER_MIN;
+      });
+    });
+    if (along.length > 0)
+      warn(
+        "line-along-border",
+        `the line of ${name(index, d.t)} runs along the border of ${along.map((v) => `'${vertexName(index, v)}'`).join(", ")}${
+          along.some((v) => (index.vertices.get(v)!.vertex as { regions?: unknown[] }).regions?.length)
+            ? " (or through its name)"
+            : ""
+        }; move the line's ends, or the states, so it crosses the border rather than following it`,
         d.t.id,
       );
   }

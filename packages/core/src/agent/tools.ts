@@ -343,6 +343,7 @@ const READABILITY_CODES: ReadonlySet<string> = new Set([
   "label-across-border",
   "lines-overlap",
   "line-over-label",
+  "line-along-border",
 ]);
 /** More new readability warnings than this in one batch are summed up in one line. */
 const READABILITY_LIST_MAX = 5;

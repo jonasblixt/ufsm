@@ -514,7 +514,10 @@ vertex at one end and part at the other, such as two into a final state), a tran
 transition's label text for 15 units or more inside one text line, along it or slanting through it (`line-over-label`;
 straight across one line of text is not reported), and a label whose text a border of a state around its transition
 runs through (`label-across-border`, with 8 units of text on both sides of a vertical border, 3 on both sides of a
-horizontal one; other states are `label-over-state`'s); labels measured at 7 units per character, a text line
+horizontal one; other states are `label-over-state`'s), and a transition's line drawn along a state's border or
+through a composite state's name (`line-along-border`: horizontal or vertical segments within 6 units of a border and
+parallel to it, or inside the name band, for more than 20 units; the states around its ends included, since a line
+should cross their border, not follow it; a slanting segment crosses); labels measured at 7 units per character, a text line
 reaching 11 units above its baseline and 3 below. Info: notes marked TODO
 (`todo`), with the note's first line.
 

@@ -767,8 +767,8 @@ describe("design rule check: readability", () => {
     assert.deepEqual(readability(doc), [], "level ends: straight");
   });
 
-  it("route-jog: not for a U (out and back on one side), which cannot be lined up", () => {
-    // composite P and its child C: P -> C leaves P's right side and comes back into C's right side 20 lower
+  it("a route from a composite into its own contents runs inside it: level ends straight, others a jog", () => {
+    // composite P and its child C: P -> C leaves P's right side inward, into C's right side
     const doc = newDocument("u");
     runSteps(doc, [
       { command: "state.add", params: { name: "P", w: 400, h: 300 } },
@@ -778,6 +778,15 @@ describe("design rule check: readability", () => {
     const index = indexV1(doc);
     const p = vertexBox(index, "s1"),
       c = vertexBox(index, "s2");
+    // automatic: the side nearest to C, straight across the gap
+    const auto = edgeGeometry(index, "t1")!.points;
+    assert.equal(auto.length, 2, JSON.stringify(auto));
+    assert.ok(
+      auto.every((q) => q.x >= p.x && q.x <= p.x + p.w && q.y >= p.y && q.y <= p.y + p.h),
+      "inside P",
+    );
+    assert.deepEqual(readability(doc), []);
+    // pinned 20 apart: an S inside P, which the check reports as a jog that could be lined up
     doc.diagram!.transitions["t1"] = {
       route: "s",
       from: { side: "right", offset: c.y - p.y + 20 },
@@ -785,8 +794,15 @@ describe("design rule check: readability", () => {
     };
     const pts = edgeGeometry(indexV1(doc), "t1")!.points;
     assert.equal(pts.length, 4);
-    assert.ok(pts[1]!.x > pts[0]!.x && pts[3]!.x < pts[2]!.x, "out to the right, back to the left");
-    assert.deepEqual(readability(doc), []);
+    assert.ok(pts[1]!.x < pts[0]!.x && pts[3]!.x < pts[2]!.x, "in to the left, both ways");
+    assert.ok(
+      pts.every((q) => q.x <= p.x + p.w && q.x >= c.x + c.w),
+      "inside P, right of C",
+    );
+    assert.deepEqual(
+      readability(doc).map(([code]) => code),
+      ["route-jog"],
+    );
   });
 
   it("line-through-state: a line drawn through a state that is not one of its ends", () => {

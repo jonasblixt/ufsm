@@ -77,6 +77,7 @@ import {
 } from "../diagram/geometry";
 import { diagramOf, followTransitions, regionLayoutOf } from "./layout";
 import { growToFit } from "./fit";
+import { checkReadability } from "../check/readability";
 import { BAR_THICKNESS, NEW_BAR_LENGTH, NEW_STATE_H, NEW_STATE_W, PSEUDO_SIZE } from "./create";
 
 export type LayoutDirection = "right" | "down";
@@ -417,6 +418,15 @@ function rankVertices(
     for (const s of succs.get(cur) ?? []) {
       if (exceptions.has(s)) continue;
       if (kinds.get(s) && (best === undefined || height.get(s)! > height.get(best)!)) best = s;
+    }
+    // a side trip (A -> B -> C beside A -> C, B entered only from A and left only for C) stays off the line: A -> C
+    // runs straight and B goes beside it, as drawn by hand
+    const via = best;
+    if (via !== undefined) {
+      const onward = [...new Set(succs.get(via) ?? [])];
+      const into = new Set(preds.get(via) ?? []);
+      const to = onward[0];
+      if (onward.length === 1 && to !== undefined && into.size === 1 && (succs.get(cur) ?? []).includes(to)) best = to;
     }
     cur = best;
   }
@@ -888,7 +898,24 @@ function arrange(ctx: Ctx, region: Region): Arranged {
     pos.set(v.id, { x: p.x + LAYOUT_MARGIN, y: p.y + LAYOUT_MARGIN });
     rowMap.set(v.id, rowOfRank(n.rank));
   }
-  const ext = ax.xy(alongExtent, acrossExtent);
+  // a vertex at the end of a route planned around the lanes stays in its lane: the run counts on it
+  const planned = new Set<Id>();
+  // a branch leaves the side of its source that faces its target: the target stays beyond the source, across
+  const branches = new Map<Id, Id[]>();
+  for (const e of edges) {
+    const kind = routes.get(e.t.id)?.kind;
+    if (kind === "run") planned.add(e.from).add(e.to);
+    else if (kind === "branch") branches.set(e.to, [...(branches.get(e.to) ?? []), e.from]);
+  }
+  const keyOf = (r: number, ln: number): string => laneKey(rowOfRank(r), ln);
+  compactAcross(index, ax, layers, edges, size, pos, laneAt, laneThick, keyOf, planned, branches);
+  // what the compaction freed at the edges is given back: the region keeps only the room its vertices take
+  const acrossOf = (id: Id): number => (ax.dir === "right" ? pos.get(id)!.y : pos.get(id)!.x);
+  const lo = Math.min(...verts.map((v) => acrossOf(v.id)));
+  const hi = Math.max(...verts.map((v) => acrossOf(v.id) + ax.across(size.get(v.id)!)));
+  const shift = snap(reserve.before + LAYOUT_MARGIN - lo);
+  for (const [id, p] of pos) pos.set(id, ax.dir === "right" ? { x: p.x, y: p.y + shift } : { x: p.x + shift, y: p.y });
+  const ext = ax.xy(alongExtent, Math.min(acrossExtent, hi + shift - LAYOUT_MARGIN + reserve.after));
   ctx.plans.push({ region, ax, rank, row: rowMap, routes, edges, runAt });
   return { pos, w: ext.x + 2 * LAYOUT_MARGIN, h: ext.y + 2 * LAYOUT_MARGIN };
 }
@@ -913,6 +940,101 @@ function arrangeSheet(ctx: Ctx, region: Region): void {
     const l = layoutEntry(ctx.doc, index, id);
     l.x = x0 + p.x;
     l.y = y0 + p.y;
+  }
+}
+
+/**
+ * Lanes are as thick as their thickest vertex in any rank, so a large composite state on the main line pushes the
+ * vertices beside it, in every other rank, as far out as its own edge: a side trip next to a short line ends up far
+ * from it. Within each rank (in rank order), every vertex off the main lane moves back towards the centre of the
+ * vertices it is connected to (their states inside a composite where a transition ends there), as far as the vertex
+ * before it in the rank allows with the gap its lanes were given (room for labels kept). It never moves outward, and
+ * the lines of long transitions passing the rank (dummies) stay where they are, as obstacles.
+ */
+function compactAcross(
+  index: DocIndex,
+  ax: Axes,
+  layers: readonly Node[][],
+  edges: readonly LEdge[],
+  size: ReadonlyMap<Id, Box>,
+  pos: Map<Id, Point>,
+  laneAt: ReadonlyMap<string, number>,
+  laneThick: ReadonlyMap<string, number>,
+  keyOf: (rank: number, lane: number) => string,
+  fixed: ReadonlySet<Id>,
+  branches: ReadonlyMap<Id, readonly Id[]>,
+): void {
+  const across = (p: Point): number => (ax.dir === "right" ? p.y : p.x);
+  const setAcross = (id: Id, c: number): void => {
+    const p = pos.get(id)!;
+    pos.set(id, ax.dir === "right" ? { x: p.x, y: c } : { x: c, y: p.y });
+  };
+  const thick = (id: Id): number => ax.across(size.get(id)!);
+  // the centre across of an end: a top-level vertex where it is now, a vertex inside one where it lies in it
+  const centreOf = (top: Id, actual: Id): number => {
+    const base = across(pos.get(top)!);
+    if (top === actual) return base + thick(top) / 2;
+    const tb = vertexBox(index, top),
+      ab = vertexBox(index, actual);
+    return base + (ax.dir === "right" ? ab.y - tb.y + ab.h / 2 : ab.x - tb.x + ab.w / 2);
+  };
+  for (let r = 0; r < layers.length; r++) {
+    const layer = [...layers[r]!].sort((p, q) => p.lane - q.lane);
+    // the main line's vertex, else the one nearest to its lane
+    let anchor = layer.findIndex((x) => x.main);
+    if (anchor < 0)
+      anchor = layer.reduce((best, x, i) => (Math.abs(x.lane) < Math.abs(layer[best]!.lane) ? i : best), 0);
+    if (layer.length === 0) continue;
+    // the lane grid of the rank's row: each lane's start and end, and the gaps between them
+    const row = keyOf(r, 0).split(" ")[0]!;
+    const grid = [...laneAt.keys()]
+      .filter((k) => k.split(" ")[0] === row)
+      .map((k) => Number(k.split(" ")[1]))
+      .sort((p, q) => p - q);
+    const start = (ln: number): number => laneAt.get(keyOf(r, ln))! + LAYOUT_MARGIN;
+    const end = (ln: number): number => start(ln) + laneThick.get(keyOf(r, ln))!;
+    const gapBefore = (ln: number): number => {
+      const i = grid.indexOf(ln);
+      return i > 0 ? start(ln) - end(grid[i - 1]!) : 0;
+    };
+    const gapAfter = (ln: number): number => {
+      const i = grid.indexOf(ln);
+      return i >= 0 && i + 1 < grid.length ? start(grid[i + 1]!) - end(ln) : 0;
+    };
+    // extent across of a node: a vertex's box, a dummy's line (the centre of its lane)
+    const lo = (x: Node): number =>
+      x.vertex ? across(pos.get(x.id)!) : start(x.lane) + laneThick.get(keyOf(r, x.lane))! / 2;
+    const hi = (x: Node): number => (x.vertex ? lo(x) + thick(x.id) : lo(x));
+    const wanted = (x: Node): number | undefined => {
+      const cs: number[] = [];
+      for (const e of edges) {
+        if (e.from === x.id && e.to !== x.id) cs.push(centreOf(e.to, e.t.to));
+        else if (e.to === x.id && e.from !== x.id) cs.push(centreOf(e.from, e.t.from));
+      }
+      return cs.length ? median(cs) : undefined;
+    };
+    for (let i = anchor + 1; i < layer.length; i++) {
+      const x = layer[i]!;
+      if (!x.vertex || fixed.has(x.id)) continue;
+      const prev = layer[i - 1]!;
+      let least = hi(prev) + Math.max(gapAfter(prev.lane), gapBefore(x.lane));
+      for (const src of branches.get(x.id) ?? [])
+        least = Math.max(least, across(pos.get(src)!) + thick(src) + LAYOUT_ACROSS_GAP / 2);
+      const w = wanted(x);
+      const goal = w === undefined ? least : Math.max(least, w - thick(x.id) / 2);
+      if (goal < lo(x)) setAcross(x.id, up(goal));
+    }
+    for (let i = anchor - 1; i >= 0; i--) {
+      const x = layer[i]!;
+      if (!x.vertex || fixed.has(x.id)) continue;
+      const next = layer[i + 1]!;
+      let most = lo(next) - Math.max(gapBefore(next.lane), gapAfter(x.lane)) - thick(x.id);
+      for (const src of branches.get(x.id) ?? [])
+        most = Math.min(most, across(pos.get(src)!) - LAYOUT_ACROSS_GAP / 2 - thick(x.id));
+      const w = wanted(x);
+      const goal = w === undefined ? most : Math.min(most, w - thick(x.id) / 2);
+      if (goal > lo(x)) setAcross(x.id, Math.floor(goal / GRID) * GRID);
+    }
   }
 }
 
@@ -1271,10 +1393,35 @@ interface Drawn {
   own: Set<Id>;
 }
 
+/**
+ * Length a polyline runs along a composite state's border (within 8 of it) or through its name band, counting only the
+ * segments that run with the border, not those that cross it: such a line reads as part of the frame.
+ */
+function alongFrame(points: readonly Point[], b: Box): number {
+  const bands: { r: Box; h: boolean }[] = [
+    { r: { x: b.x, y: b.y - 8, w: b.w, h: HEADER + 8 }, h: true },
+    { r: { x: b.x, y: b.y + b.h - 8, w: b.w, h: 16 }, h: true },
+    { r: { x: b.x - 8, y: b.y, w: 16, h: b.h }, h: false },
+    { r: { x: b.x + b.w - 8, y: b.y, w: 16, h: b.h }, h: false },
+  ];
+  let n = 0;
+  for (let k = 0; k + 1 < points.length; k++) {
+    const p = points[k]!,
+      q = points[k + 1]!;
+    const horizontal = p.y === q.y;
+    for (const { r, h } of bands) if (h === horizontal) n += lengthInside(p, q, r);
+  }
+  return n;
+}
+
 /** How badly a transition is drawn: lines through states weigh most, then labels on states, shared and crossing lines. */
 function badness(index: DocIndex, d: Drawn, vertices: readonly Id[], others: readonly Drawn[]): number {
   let cost = 0;
   for (const v of vertices) {
+    // a composite state, around an end or not, is crossed, never run along
+    const vx = index.vertices.get(v)?.vertex;
+    if (vx?.kind === "state" && vx.regions?.length && alongFrame(d.points, vertexBox(index, v)) >= 2 * GRID)
+      cost += 500;
     if (d.own.has(v)) continue;
     const b = vertexBox(index, v);
     const r = { x: b.x + 5, y: b.y + 5, w: b.w - 10, h: b.h - 10 };
@@ -1552,6 +1699,101 @@ export function sheetFitReport(index: DocIndex, sheetRegion: Region): SheetFitRe
 const misfit = (r: SheetFitReport): number =>
   Math.max(0, r.w - r.area.w) + Math.max(0, r.h - r.area.h) + 100 * (r.outside + r.titleBlock);
 
+/**
+ * What drawing a region otherwise than asked costs the reader. Turning a region keeps its flow in one direction, so it
+ * costs little; folding sends the second row back against the flow, so it costs more. Both cost more for a region with
+ * more states: two states stacked read as well as two in a row, a long chain turned or folded less so.
+ */
+function modeCost(region: Region, mode: RegionMode, dir: LayoutDirection): number {
+  const n = region.states.filter((v) => v.kind === "state").length;
+  return (mode.dir !== dir ? 1 + n / 4 : 0) + (mode.fold ? 4 + n / 2 : 0);
+}
+
+/** Configurations kept for the next round of the fit search, the most layouts it measures, and how many that fit it
+ *  hands to the readability rules to choose from. */
+const FIT_BEAM = 6;
+const FIT_KEEP = 8;
+const FIT_TRIALS = 160;
+
+/**
+ * The cheapest way to make a sheet fit: a set of regions drawn turned, folded or both (each region changed once), with
+ * the least summed {@link modeCost} among those that fit, else the one that misses the paper least. A beam search: each
+ * round adds one change to the configurations kept, measures them with `trial` (the sheet's misfit), keeps those that
+ * fit as answers and the most promising others for the next round. Deterministic: candidates in document order.
+ */
+function fitSearch(
+  candidates: readonly Region[],
+  dir: LayoutDirection,
+  trial: (modes: ReadonlyMap<Id, RegionMode>) => number,
+): Map<Id, RegionMode>[] {
+  interface Config {
+    modes: Map<Id, RegionMode>;
+    cost: number;
+    misfit: number;
+  }
+  const costOf = (modes: ReadonlyMap<Id, RegionMode>): number =>
+    candidates.reduce((s, r) => s + (modes.has(r.id) ? modeCost(r, modes.get(r.id)!, dir) : 0), 0);
+  const start: Config = { modes: new Map(), cost: 0, misfit: trial(new Map()) };
+  if (start.misfit === 0) return [start.modes];
+  const other: LayoutDirection = dir === "right" ? "down" : "right";
+  const options: RegionMode[] = [
+    { dir: other, fold: false },
+    { dir, fold: true },
+    { dir: other, fold: true },
+  ];
+  const key = (m: ReadonlyMap<Id, RegionMode>): string =>
+    [...m]
+      .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+      .map(([id, x]) => `${id}:${x.dir}${x.fold ? "f" : ""}`)
+      .join(",");
+  // the cheapest configurations that fit, cheapest first: the readability rules choose among them
+  const fits: Config[] = [];
+  const bound = (): number => (fits.length < FIT_KEEP ? Infinity : fits[fits.length - 1]!.cost);
+  let closest = start;
+  let frontier = [start];
+  let trials = 1;
+  const seen = new Set<string>([""]);
+  while (frontier.length && trials < FIT_TRIALS) {
+    const next: Config[] = [];
+    for (const c of frontier)
+      for (const r of candidates) {
+        if (c.modes.has(r.id)) continue;
+        for (const m of options) {
+          const modes = new Map(c.modes).set(r.id, m);
+          const cost = costOf(modes);
+          if (cost >= bound()) continue;
+          const k = key(modes);
+          if (seen.has(k) || trials >= FIT_TRIALS) continue;
+          seen.add(k);
+          trials++;
+          const config = { modes, cost, misfit: trial(modes) };
+          if (config.misfit === 0) {
+            fits.push(config);
+            fits.sort((a, b) => a.cost - b.cost);
+            fits.splice(FIT_KEEP);
+          } else {
+            if (config.misfit < closest.misfit || (config.misfit === closest.misfit && cost < closest.cost))
+              closest = config;
+            // a change that doesn't bring the sheet closer to its paper leads nowhere
+            if (config.misfit < c.misfit) next.push(config);
+          }
+        }
+      }
+    // the most promising first: least misfit for what the changes cost so far
+    next.sort((a, b) => a.misfit + 200 * a.cost - (b.misfit + 200 * b.cost));
+    frontier = next.filter((c) => c.cost < bound()).slice(0, FIT_BEAM);
+  }
+  return fits.length ? fits.map((c) => c.modes) : [closest.modes];
+}
+
+/** How much a readability finding counts when the layout chooses between drawings: a line through a state most. */
+const FINDING_WEIGHT: Readonly<Record<string, number>> = {
+  "line-through-state": 4,
+  "lines-overlap": 2,
+  "label-overlap": 2,
+  "states-too-close": 3,
+};
+
 /** Every region inside `region` drawn on a sheet of its own, at any depth. */
 function sheetsInside(index: DocIndex, region: Region, out: Region[] = []): Region[] {
   for (const v of region.states)
@@ -1607,33 +1849,24 @@ export function layoutRegion(doc: UfsmDocument, regionId: Id, opts: LayoutOption
       const ix = indexV1(copy);
       return misfit(sheetFitReport(ix, ix.regions.get(sheet.id)!.region));
     };
-    // first fold long rows (the flow keeps its direction), then also turn regions; the change that helps most first
-    let best = trial(modes);
     const candidates = regionsOnSheet(before, target, recursive).filter((r) => r.states.length >= 2);
-    for (const turning of [false, true])
-      for (let round = 0; round < 6 && best > 0; round++) {
-        let pick: Map<Id, RegionMode> | undefined;
-        for (const r of candidates) {
-          const now = modes.get(r.id) ?? { dir, fold: false };
-          const other: LayoutDirection = now.dir === "right" ? "down" : "right";
-          const options: RegionMode[] = turning
-            ? [
-                { dir: other, fold: now.fold },
-                { dir: other, fold: !now.fold },
-                { dir: now.dir, fold: !now.fold },
-              ]
-            : now.fold
-              ? []
-              : [{ dir: now.dir, fold: true }];
-          for (const m of options) {
-            const next = new Map(modes).set(r.id, m);
-            const cost = trial(next);
-            if (cost < best - 1e-6) [best, pick] = [cost, next];
-          }
-        }
-        if (!pick) break;
-        pick.forEach((m, id) => modes.set(id, m));
+    const found = fitSearch(candidates, dir, trial);
+    // of several that fit, the one drawn best: the fewest readability findings, weighted, then the least change
+    let pick = found[0]!;
+    if (found.length > 1) {
+      let best = Infinity;
+      for (const m of found) {
+        const copy = JSON.parse(JSON.stringify(doc)) as UfsmDocument;
+        const all = new Map(modes);
+        m.forEach((x, id) => all.set(id, x));
+        runLayout(copy, target.id, { dir, recursive, modes: all, skipOffPage: true, repair: true });
+        const score =
+          checkReadability(indexV1(copy)).reduce((s, d) => s + (FINDING_WEIGHT[d.code] ?? 1), 0) +
+          candidates.reduce((s, r) => s + (m.has(r.id) ? modeCost(r, m.get(r.id)!, dir) : 0), 0) / 4;
+        if (score < best) [best, pick] = [score, m];
       }
+    }
+    pick.forEach((m, id) => modes.set(id, m));
   }
   runLayout(doc, regionId, { dir, recursive, modes, skipOffPage: false, repair: true });
   const after = indexV1(doc);

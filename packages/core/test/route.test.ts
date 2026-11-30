@@ -7,6 +7,7 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import Ajv from "ajv";
+import { ancestors } from "../src/model/doc-index";
 import {
   UfsmFormatError,
   checkV1,
@@ -490,7 +491,13 @@ describe("S routes in documents", () => {
         const g = edgeGeometry(index, t.id)!;
         const p = attachPoint(index, t.from, info.from),
           q = attachPoint(index, t.to, info.to);
-        const bad = violation(g.points, p, info.from.side, q, info.to.side);
+        // a route from a composite state into its own contents (or out of them to it) leaves or enters the
+        // composite inward
+        const inner = (outer: string, v: string): boolean => ancestors(index, v).some((a) => a.id === outer);
+        const flip = (s: Side): Side => ({ left: "right", right: "left", top: "bottom", bottom: "top" })[s] as Side;
+        const sp = inner(t.from, t.to) ? flip(info.from.side) : info.from.side;
+        const sq = inner(t.to, t.from) ? flip(info.to.side) : info.to.side;
+        const bad = violation(g.points, p, sp, q, sq);
         assert.equal(bad, undefined, `${f} ${t.id}: ${bad} ${JSON.stringify(g.points)}`);
         void vertexBox;
         n++;
