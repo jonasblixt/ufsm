@@ -54,10 +54,18 @@ export class History<T extends object> {
     return this.base !== undefined;
   }
 
-  /** Apply one edit as one undo step. Returns false (and records nothing) when it changed nothing. */
+  /**
+   * Apply one edit as one undo step. Returns false (and records nothing) when it changed nothing. When the recipe
+   * throws, the document stays as it was, no edit is left open (undo and later edits work), and the error goes on.
+   */
   edit(recipe: (draft: Draft<T>) => void): boolean {
     this.begin();
-    this.preview(recipe);
+    try {
+      this.preview(recipe);
+    } catch (e) {
+      this.cancel();
+      throw e;
+    }
     return this.commit();
   }
 

@@ -14,7 +14,7 @@ import { toolHint } from "./canvas/state";
 import { sheetLabel, sheetPath } from "./nav";
 import { buildPalette, type Palette } from "./palette";
 import { renderPanel, type FocusField, type PanelOps, type PanelTab } from "./panel";
-import { customWindowControls, isMac, inTauri, setWindowTitle, windowControls } from "./platform";
+import { agentChannel, customWindowControls, isMac, inTauri, setWindowTitle, windowControls } from "./platform";
 import { openQuickPick } from "./quickpick";
 import { renderTabs } from "./tabs";
 import { renderTitleBar } from "./titlebar";
@@ -56,6 +56,7 @@ export function createShell(app: App): Shell {
   const crumbsEl = el<HTMLElement>("crumbs");
   const statusEl = el<HTMLSpanElement>("status");
   const problemsEl = el<HTMLButtonElement>("problems");
+  const agentsEl = el<HTMLButtonElement>("agents-status");
   const emptyEl = el<HTMLDivElement>("empty");
   const palette = buildPalette(el<HTMLElement>("palette"), (id) => app.pickTool(id));
   let panelTab: PanelTab = "properties";
@@ -111,8 +112,20 @@ export function createShell(app: App): Shell {
     problemsEl.classList.toggle("has-errors", errors > 0);
   };
 
+  /** The status bar's marker while an AI agent is connected (nothing otherwise). */
+  const updateAgents = (): void => {
+    const a = app.agents;
+    const n = a.listening ? a.clients : 0;
+    agentsEl.hidden = n === 0;
+    agentsEl.title =
+      n === 0
+        ? ""
+        : `${n === 1 ? "An AI agent is" : `${n} AI agents are`} connected on 127.0.0.1:${a.port ?? "?"}: changes it makes land in the machine shown, one undo step each. Click for Settings › Agents.`;
+  };
+
   /** Re-render the Preact parts of the window and the explorer rows from the current state. */
   const renderShell = (): void => {
+    updateAgents();
     const d = ws.active;
     const search = app.search;
     renderTitleBar(titleBarEl, {
@@ -174,6 +187,14 @@ export function createShell(app: App): Shell {
         onTheme: s.setTheme,
         onZoom: s.setZoom,
         onExportFrame: s.setExportFrame,
+        agents: {
+          available: agentChannel.available,
+          listening: app.agents.listening,
+          port: app.agents.port,
+          clients: app.agents.clients,
+          error: app.agents.error,
+          onAgents: s.setAgents,
+        },
         updates: {
           version: app.updates.version ?? UFSM_VERSION,
           phase: app.updates.phase,
@@ -341,5 +362,6 @@ export function createShell(app: App): Shell {
   fitBtn.addEventListener("click", () => app.canvas.fit());
   upBtn.addEventListener("click", () => app.nav.goUp());
   problemsEl.addEventListener("click", () => showPanelTab("problems"));
+  agentsEl.addEventListener("click", () => showPanelTab("settings"));
   return shell;
 }

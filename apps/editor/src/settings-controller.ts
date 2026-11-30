@@ -3,7 +3,7 @@
 
 /**
  * Global settings (settings.json): the color theme (following the OS appearance when asked), the UI zoom, how the
- * app looks for updates and whether an SVG export includes the drawing frame. Settings are read from the browser-storage copy at once, so the first paint has the
+ * app looks for updates, whether an SVG export includes the drawing frame and whether AI agents may connect. Settings are read from the browser-storage copy at once, so the first paint has the
  * right colors, then from settings.json; every change is applied at once and saved.
  */
 import type { App } from "./app";
@@ -40,6 +40,8 @@ export interface SettingsController {
   setUpdates(mode: UpdateMode): void;
   /** Include the drawing frame in File › Export SVG (the Settings tab, File menu); saved at once. */
   setExportFrame(on: boolean): void;
+  /** Let AI agents connect (the Settings tab); starts or stops the shell's channel and saves at once. */
+  setAgents(on: boolean): void;
   /** The UI zoom as a factor (the sashes scale their drags by it). */
   uiZoom(): number;
   /** The OS switched between dark and light. */
@@ -133,6 +135,13 @@ export function createSettingsController(app: App): SettingsController {
     setExportFrame: (on) => {
       if (on === settings.exportFrame) return;
       settings = { ...settings, exportFrame: on };
+      app.ws.changed("shell");
+      save();
+    },
+    setAgents: (on) => {
+      if (on === settings.agents) return;
+      settings = { ...settings, agents: on };
+      void app.agents.setEnabled(on);
       app.ws.changed("shell");
       save();
     },

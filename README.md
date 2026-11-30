@@ -122,6 +122,8 @@ The key map follows the v0.5 editor; two-key commands start with <kbd>A</kbd> (a
 | Title block fields (revision, date, author, company, document no.); paper size | Project tab › Title block / Paper; double-click the title block on the canvas | |
 | UI zoom: larger or smaller text and controls around the canvas, 50–300% (the diagram keeps its own zoom) | View › Zoom In / Zoom Out / Reset Zoom; Settings tab › Zoom; saved to `settings.json` | <kbd>Ctrl</kbd>+<kbd>+</kbd> (or <kbd>=</kbd>) / <kbd>Ctrl</kbd>+<kbd>-</kbd> / <kbd>Ctrl</kbd>+<kbd>0</kbd> |
 | Updates: a new version is downloaded in the background, then restart into it ([how](docs/releasing.md#how-the-editor-updates-itself)) | Title bar › Restart to Update (right of the search field); Help › Check for Updates / Restart to Update; Settings tab › Updates (automatically or when asked; `updates` in `settings.json`) | |
+| AI agents (Claude Code and other MCP clients) build and change the open machine through `ufsm mcp`; each change is one undo step and selects what it changed ([docs/mcp.md](docs/mcp.md)) | Settings tab › Agents › Let AI agents connect (off by default; `agents` in `settings.json`); `npm run ufsm -- mcp setup` registers the server with Claude Code, Claude Desktop, Cursor and VS Code; the status bar shows "Agent" while one is connected | |
+| Tidy up a sheet or a state: states in layers along the flow, room for the labels, composite states sized to fit, lines straightened | Edit › Tidy Up (left to right) / Tidy Up Top to Bottom: the selected state's regions, else the sheet shown (one undo step) | |
 
 The application icons are rendered from `apps/editor/src-tauri/icons/icon.svg`
 (`npx tauri icon apps/editor/src-tauri/icons/icon.svg` regenerates the set from one

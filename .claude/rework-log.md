@@ -755,3 +755,72 @@ Measured over the 21 valid legacy models (864 KB):
   `window.ufsm.exportSvg(frame?)`. Tests: export-svg 9 (context, both exports, an off-page sheet of canvas.ufsm,
   colors restored, file names, the setting); browser check 455 passed (13 new: parsed, rasterized, text advance equals
   the canvas's, menu, setting, download). Version 0.11.0.
+- 2026-11-29 A1 (branch `mcp`): `@ufsm/core/agent` (refs, place, commands: 19 edit commands with closed TypeBox
+  schemas, describe, simulate, tools + `callTool` over `AgentHost`), `edit/fit.ts` (growToFit, growBand: enclosing states
+  grow right/down, bands below move with their contents; applied outside-in so inner growth never meets an old limit),
+  `ufsm mcp` (stdio JSON-RPC server, HeadlessHost with an undo stack of documents, generated files only replace uFSM's
+  own), `skills/ufsm-modeling/{SKILL.md,style-guide.md}`, docs/mcp.md, architecture table. Tests: core agent.test.ts,
+  cli mcp.test.ts (new `test` script and test tsconfig for the CLI).
+- 2026-11-29 A2 (branch `mcp`): shell `agents.rs` (agents_start/stop/reply, getrandom 0.3 already in the lock, RunEvent::Exit
+  removes the files; clippy clean), editor `agent-controller.ts` + Settings › Agents (`agents` in settings.json) +
+  `files.openPath/saveTo` + `window.ufsm.agentCall`, CLI `bridge.ts` (EditorLink) and auto mode in `mcp/index.ts`, server
+  takes a per-call ToolRunner. Tests: cli bridge.test.ts (a fake editor speaking the shell's protocol; spawned server),
+  editor agents.test.ts (settings), browser check 467 passed (12 new agent checks incl. a PNG screenshot). The Rust
+  channel itself was compiled and linted but not run against a real webview yet (needs `npm run dev`).
+- 2026-11-29 A2 tried live on Windows (TrafficLight.ufsm drawn by Claude in the editor). Fixed: `ufsm mcp` crashed on a
+  connection reset from the shell (readline re-emits the socket's error; now handled) and kept a half-closed socket
+  open after its input ended (now destroyed); bridge test for a resetting editor (fails without the fix).
+- 2026-11-29 A3 (branch `mcp`): `apps/editor/src/drawing.ts` + package export; `screenshotSheet` moved to core agent (the
+  editor's controller uses it too); CLI `render/font-metrics.ts`, `render/index.ts` (fontMeasure, machineSvg,
+  rasterize, machinePng), `export.ts` (`ufsm export`), headless host renders; deps @resvg/resvg-wasm 2.6.2,
+  dejavu-fonts-ttf 2.37.3, @ufsm/editor; CLI tsconfig gets the DOM lib (types only). Tests: cli render.test.ts (font
+  advances against known hmtx values, measure, SVG/PNG proportions, sheets, export, headless screenshot through
+  callTool), core boundaries (the drawing entry's reach). `ufsm export examples/dimmer.ufsm -o x.png` takes ~1.2 s cold.
+- 2026-11-29 Version 0.12.0 set everywhere docs/releasing.md lists (not committed or tagged yet). A4a (branch `mcp`):
+  `check/readability.ts` + boundary exception; `diagram/label-text.ts` split out of label-layout (geometry needs the
+  label text layout without a cycle); geometry `straightenFacing`, `alignLoneEnds`, `placedLabel` (labelSide for straight
+  pairs, lift for wrapped labels); agent `recentre`. Measured on 41 models: 11 label-overlap, 37 label-over-state, 0
+  route-jog (was 4), examples clean. Tests: route.test (two expectations updated to the new routing, four new cases),
+  v1.test readability block.
+  Also: the editor's own model had two real findings (Zoom -> Tools' label over Tools' action block, Idle -> Pressed's
+  over Pressed): fixed by moving one label 20 down and narrowing the other's wrap width to 90 (searched for the
+  nearest clean label place; written by serializeV1; generated code unchanged). `rasterize` no longer lets resvg's
+  free() hide a render error (a resvg panic, "unreachable", leaves later renders working; found with a hand-cropped SVG).
+- 2026-11-30 A4b and A5 with five subagents in one working tree (disjoint files; backup of the uncommitted work in the
+  scratchpad first): readability rules + label spacing (line-through-state 18 and states-too-close 0 findings on
+  tests/models, examples and editor.ufsm clean), auto-layout (~1300 lines, 26 tests), editor agent experience (marker,
+  selection after a batch, save refusal; found the History.edit bug: fixed in history.ts with a test that fails
+  without it), options/target commands + trace tools + user theme headless, `ufsm mcp setup` (12 tests; real configs
+  verified untouched). Integrated: Settings › Agents client count, docs/mcp.md (setup, tools, editor behaviour),
+  style guide table of findings, browser checks for Tidy Up. All suites green: core 743, editor 121, cli 29, browser
+  478, clippy clean.
+- 2026-11-30 Second round: an evaluator agent built a coffee machine, TCP, media player and traffic light through the
+  headless server using only the guides (all simulated right; hand drawings unreadable; layout.region good but 3 of 4
+  off A4) and rewrote SKILL.md/style-guide.md; a reviewer agent read the branch (25 findings: socket leak and local
+  DoS in agents.rs, agent save over non-model files, double tabs, layout drift, server killed by a null line, JSONC
+  comments lost by setup, ...). Third round, five agents on disjoint files fixed them and the evaluator's top items
+  (paper-aware layout with folding, exceptions below, reset of pinned ends, quieter replies, three more rules).
+  Integrated: labels fit their composite (roomForLabel), new codes in the reply summary and layout tests, Tidy Up
+  reports misfits, guides updated. All green: core 767, editor 121, cli 40, Rust 4, browser 487, clippy clean.
+- 2026-11-30 A4d, from drawing poetato's jota.ufsm through the MCP (fw/poetato/lib/jota): measured layout.region on all
+  42 repo models plus jota and door before and after: readability findings 161 -> 145 (jota 22 -> 7 and fits A2 where
+  it did not; test_model1 2 -> 0, test_completion 2 -> 0, test_join_agreement 6 -> 5, test_fork_join3 3 -> 1 but no
+  longer fits A4; canvas 114 -> 116; the rest equal). Compaction broke a planned branch at first (test_priority 0 -> 5):
+  a branch's target now stays beyond its source across the flow, and a run's ends stay in their lanes. New rule
+  line-along-border measured on the stored drawings: 8 hits, 7 of them slanting v0 lines near a corner (now ignored:
+  only parallel segments count), 1 real in editor.ufsm (Zoom -> Tools ran 4 inside Tools' bottom border: moved 20
+  down). Tests: route.test (nested routes leave inward), v1.test (the U test is now a route inside its composite),
+  agent.test (transition.layout from/to/jog/label), boundaries (edit/auto-layout.ts may use check/readability).
+  Found while doing it: the MCP server process keeps the code it started with, so a pull while it runs is invisible
+  to the agent until the client reconnects.
+- 2026-11-30 A4e, from diffing jota.ufsm laid out by Claude (poetato 0e790cf) with Jonas's touch-up (4ce8dfd): about
+  thirty changes, nearly all of one kind: states moved level or stretched (Restarting 80 -> 200, Verifying 120 -> 220,
+  Retry 160 -> 270 wide) so lines run straight, outcomes under their source in source order, Backoff and Paused side by
+  side with parallel lines, Trial under Starting. Measured with the new drawingMetrics: straight 39 -> 45 of 52, jogs
+  6 -> 3, bends 23 -> 11, crossings 1 -> 0, length 14360 -> 10880. Also one behaviour change in the touch-up (a
+  self-transition made internal: the retry no longer asked again), which the recorded trace catches at step 19.
+  Engine on all 44 models: readability findings 161 -> 134 (before.json of A4d vs now), jota 6 findings, 40
+  straight, 5 jogs. The first straightening guard read boxes through an index whose diagram had already moved (boxes
+  are computed live): spans are now kept as numbers. The compare tool and the stale-server notice came from a
+  subagent (agent/compare.ts, cli/mcp/versions.ts, cli/mcp/code-version.ts; tests compare.test.ts, versions.test.ts).
+  transition.layout's label now puts the text exactly where asked (the anchor snaps; the text is corrected after).

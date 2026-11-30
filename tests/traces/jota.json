@@ -1,0 +1,401 @@
+{
+  "model": "../models/jota.ufsm",
+  "doc": "jota's device engine (PoEtato, doc/jota.md 7.1), the layout benchmark's model (tests/models/jota.ufsm): one scenario after each reset, each path checked by hand against the design before it was recorded.",
+  "steps": [
+    {
+      "reset": true,
+      "guards": { "budget_left": true, "retries_left": true },
+      "expect": [],
+      "active": ["Starting", "Offline", "Nothing", "Ready", "Not Now", "Unknown", "Booting"],
+      "doc": "Happy path: a release is fetched in two chunks, verified, both say yes, committed (7.1)."
+    },
+    {
+      "send": "eBootNormal",
+      "expect": ["report_idle"],
+      "active": ["Idle", "Offline", "Nothing", "Ready", "Not Now", "Unknown", "Normal"]
+    },
+    {
+      "send": "eOnline",
+      "expect": ["publish_state"],
+      "active": ["Idle", "Online", "Nothing", "Ready", "Not Now", "Unknown", "Normal"]
+    },
+    {
+      "send": "eRelease",
+      "expect": ["report_fetching", "ask_manifest"],
+      "active": ["Learning", "Online", "Named", "Ready", "Not Now", "Unknown", "Normal"]
+    },
+    {
+      "send": "eManifest",
+      "expect": ["stop_wait", "compare"],
+      "active": ["Comparing", "Online", "Named", "Ready", "Not Now", "Unknown", "Normal"]
+    },
+    {
+      "send": "eFetch",
+      "expect": ["count_update", "report_fetching", "ask_chunk"],
+      "active": ["Fetching", "Online", "Named", "Ready", "Not Now", "Unknown", "Normal"]
+    },
+    {
+      "send": "eChunk",
+      "expect": ["stop_wait", "write_chunk"],
+      "active": ["Writing", "Online", "Named", "Ready", "Not Now", "Unknown", "Normal"]
+    },
+    {
+      "send": "eWritten",
+      "expect": ["report_fetching", "ask_chunk"],
+      "active": ["Fetching", "Online", "Named", "Ready", "Not Now", "Unknown", "Normal"]
+    },
+    {
+      "send": "eChunk",
+      "expect": ["stop_wait", "write_chunk"],
+      "active": ["Writing", "Online", "Named", "Ready", "Not Now", "Unknown", "Normal"]
+    },
+    {
+      "send": "eFetched",
+      "expect": ["report_verifying", "verify"],
+      "active": ["Verifying", "Online", "Named", "Ready", "Not Now", "Unknown", "Normal"]
+    },
+    {
+      "send": "eVerified",
+      "expect": ["report_waiting_service", "report_waiting_app", "ask_application"],
+      "active": ["On Application", "Online", "Named", "Ready", "Not Now", "Unknown", "Normal"]
+    },
+    {
+      "send": "eAppGo",
+      "expect": ["report_committing", "commit"],
+      "active": ["Committing", "Online", "Named", "Ready", "Go", "Unknown", "Normal"]
+    },
+    {
+      "send": "eCommitted",
+      "expect": ["restart"],
+      "active": ["Restarting", "Online", "Named", "Ready", "Go", "Unknown", "Normal"]
+    },
+    {
+      "reset": true,
+      "guards": { "budget_left": true, "retries_left": true },
+      "expect": [],
+      "active": ["Starting", "Offline", "Nothing", "Ready", "Not Now", "Unknown", "Booting"],
+      "doc": "A chunk that doesn't come is asked for again; after the retries a back-off; a lost connection pauses and goes on with the same chunk (4.3)."
+    },
+    {
+      "send": "eBootNormal",
+      "expect": ["report_idle"],
+      "active": ["Idle", "Offline", "Nothing", "Ready", "Not Now", "Unknown", "Normal"]
+    },
+    {
+      "send": "eOnline",
+      "expect": ["publish_state"],
+      "active": ["Idle", "Online", "Nothing", "Ready", "Not Now", "Unknown", "Normal"]
+    },
+    {
+      "send": "eRelease",
+      "expect": ["report_fetching", "ask_manifest"],
+      "active": ["Learning", "Online", "Named", "Ready", "Not Now", "Unknown", "Normal"]
+    },
+    {
+      "send": "eManifest",
+      "expect": ["stop_wait", "compare"],
+      "active": ["Comparing", "Online", "Named", "Ready", "Not Now", "Unknown", "Normal"]
+    },
+    {
+      "send": "eFetch",
+      "expect": ["count_update", "report_fetching", "ask_chunk"],
+      "active": ["Fetching", "Online", "Named", "Ready", "Not Now", "Unknown", "Normal"]
+    },
+    {
+      "send": "eNoAnswer",
+      "expect": ["stop_wait", "count_miss", "report_fetching", "ask_chunk"],
+      "active": ["Fetching", "Online", "Named", "Ready", "Not Now", "Unknown", "Normal"]
+    },
+    {
+      "guards": { "retries_left": false },
+      "send": "eNoAnswer",
+      "expect": ["stop_wait", "start_backoff"],
+      "active": ["Backoff", "Online", "Named", "Ready", "Not Now", "Unknown", "Normal"]
+    },
+    {
+      "send": "eBackoffDone",
+      "expect": ["stop_backoff", "report_fetching", "ask_chunk"],
+      "active": ["Fetching", "Online", "Named", "Ready", "Not Now", "Unknown", "Normal"]
+    },
+    {
+      "send": "eOffline",
+      "expect": ["stop_wait"],
+      "active": ["Paused", "Offline", "Named", "Ready", "Not Now", "Unknown", "Normal"]
+    },
+    {
+      "send": "eOnline",
+      "expect": ["publish_state", "report_fetching", "ask_chunk"],
+      "active": ["Fetching", "Online", "Named", "Ready", "Not Now", "Unknown", "Normal"]
+    },
+    {
+      "send": "eChunk",
+      "expect": ["stop_wait", "write_chunk"],
+      "active": ["Writing", "Online", "Named", "Ready", "Not Now", "Unknown", "Normal"]
+    },
+    {
+      "reset": true,
+      "guards": { "budget_left": true, "retries_left": false },
+      "expect": [],
+      "active": ["Starting", "Offline", "Nothing", "Ready", "Not Now", "Unknown", "Booting"],
+      "doc": "A new release while a chunk is being written starts over from the manifest, not in the old Writing (history is not the update's fresh entry)."
+    },
+    {
+      "send": "eBootNormal",
+      "expect": ["report_idle"],
+      "active": ["Idle", "Offline", "Nothing", "Ready", "Not Now", "Unknown", "Normal"]
+    },
+    {
+      "send": "eOnline",
+      "expect": ["publish_state"],
+      "active": ["Idle", "Online", "Nothing", "Ready", "Not Now", "Unknown", "Normal"]
+    },
+    {
+      "send": "eRelease",
+      "expect": ["report_fetching", "ask_manifest"],
+      "active": ["Learning", "Online", "Named", "Ready", "Not Now", "Unknown", "Normal"]
+    },
+    {
+      "send": "eManifest",
+      "expect": ["stop_wait", "compare"],
+      "active": ["Comparing", "Online", "Named", "Ready", "Not Now", "Unknown", "Normal"]
+    },
+    {
+      "send": "eFetch",
+      "expect": ["count_update", "report_fetching", "ask_chunk"],
+      "active": ["Fetching", "Online", "Named", "Ready", "Not Now", "Unknown", "Normal"]
+    },
+    {
+      "send": "eChunk",
+      "expect": ["stop_wait", "write_chunk"],
+      "active": ["Writing", "Online", "Named", "Ready", "Not Now", "Unknown", "Normal"]
+    },
+    {
+      "send": "eRelease",
+      "expect": ["report_fetching", "ask_manifest"],
+      "active": ["Learning", "Online", "Named", "Ready", "Not Now", "Unknown", "Normal"]
+    },
+    {
+      "send": "eManifest",
+      "expect": ["stop_wait", "compare"],
+      "active": ["Comparing", "Online", "Named", "Ready", "Not Now", "Unknown", "Normal"]
+    },
+    {
+      "reset": true,
+      "guards": { "budget_left": false, "retries_left": false },
+      "expect": [],
+      "active": ["Starting", "Offline", "Nothing", "Ready", "Not Now", "Unknown", "Booting"],
+      "doc": "A refusal fails the release; a new one starts the update again; a cleared wanted goes back to Idle (O-19)."
+    },
+    {
+      "send": "eBootNormal",
+      "expect": ["report_idle"],
+      "active": ["Idle", "Offline", "Nothing", "Ready", "Not Now", "Unknown", "Normal"]
+    },
+    {
+      "send": "eOnline",
+      "expect": ["publish_state"],
+      "active": ["Idle", "Online", "Nothing", "Ready", "Not Now", "Unknown", "Normal"]
+    },
+    {
+      "send": "eRelease",
+      "expect": ["report_fetching", "ask_manifest"],
+      "active": ["Learning", "Online", "Named", "Ready", "Not Now", "Unknown", "Normal"]
+    },
+    {
+      "send": "eManifest",
+      "expect": ["stop_wait", "compare"],
+      "active": ["Comparing", "Online", "Named", "Ready", "Not Now", "Unknown", "Normal"]
+    },
+    {
+      "send": "eRefused",
+      "expect": ["report_failed"],
+      "active": ["Failed", "Online", "Named", "Ready", "Not Now", "Unknown", "Normal"]
+    },
+    {
+      "send": "eRelease",
+      "expect": ["report_fetching", "ask_manifest"],
+      "active": ["Learning", "Online", "Named", "Ready", "Not Now", "Unknown", "Normal"]
+    },
+    {
+      "send": "eNone",
+      "expect": ["stop_wait", "report_idle"],
+      "active": ["Idle", "Online", "Nothing", "Ready", "Not Now", "Unknown", "Normal"]
+    },
+    {
+      "reset": true,
+      "guards": { "budget_left": false, "retries_left": false },
+      "expect": [],
+      "active": ["Starting", "Offline", "Nothing", "Ready", "Not Now", "Unknown", "Booting"],
+      "doc": "A trial confirms once online and well, then follows wanted at once (O-18)."
+    },
+    {
+      "send": "eBootTrial",
+      "expect": ["report_trial"],
+      "active": ["Trial", "Offline", "Nothing", "Ready", "Not Now", "Unknown", "On Trial"]
+    },
+    {
+      "send": "eOnline",
+      "expect": ["publish_state"],
+      "active": ["Trial", "Online", "Nothing", "Ready", "Not Now", "Unknown", "On Trial"]
+    },
+    {
+      "send": "eRelease",
+      "expect": [],
+      "active": ["Trial", "Online", "Named", "Ready", "Not Now", "Unknown", "On Trial"]
+    },
+    {
+      "send": "eAppWell",
+      "expect": ["confirm", "report_idle", "report_fetching", "ask_manifest"],
+      "active": ["Learning", "Online", "Named", "Ready", "Not Now", "Well", "On Trial"]
+    },
+    {
+      "reset": true,
+      "guards": { "budget_left": false, "retries_left": false },
+      "expect": [],
+      "active": ["Starting", "Offline", "Nothing", "Ready", "Not Now", "Unknown", "Booting"],
+      "doc": "With commit hold the device waits on the service, then on the application; a failed commit backs off and starts over (O-17)."
+    },
+    {
+      "send": "eBootNormal",
+      "expect": ["report_idle"],
+      "active": ["Idle", "Offline", "Nothing", "Ready", "Not Now", "Unknown", "Normal"]
+    },
+    { "send": "eHold", "expect": [], "active": ["Idle", "Offline", "Nothing", "Hold", "Not Now", "Unknown", "Normal"] },
+    {
+      "send": "eOnline",
+      "expect": ["publish_state"],
+      "active": ["Idle", "Online", "Nothing", "Hold", "Not Now", "Unknown", "Normal"]
+    },
+    {
+      "send": "eRelease",
+      "expect": ["report_fetching", "ask_manifest"],
+      "active": ["Learning", "Online", "Named", "Hold", "Not Now", "Unknown", "Normal"]
+    },
+    {
+      "send": "eManifest",
+      "expect": ["stop_wait", "compare"],
+      "active": ["Comparing", "Online", "Named", "Hold", "Not Now", "Unknown", "Normal"]
+    },
+    {
+      "send": "eHaveAll",
+      "expect": ["report_verifying", "verify"],
+      "active": ["Verifying", "Online", "Named", "Hold", "Not Now", "Unknown", "Normal"]
+    },
+    {
+      "send": "eVerified",
+      "expect": ["report_waiting_service"],
+      "active": ["On Service", "Online", "Named", "Hold", "Not Now", "Unknown", "Normal"]
+    },
+    { "send": "eAppGo", "expect": [], "active": ["On Service", "Online", "Named", "Hold", "Go", "Unknown", "Normal"] },
+    {
+      "send": "eReady",
+      "expect": ["report_waiting_app", "ask_application", "report_committing", "commit"],
+      "active": ["Committing", "Online", "Named", "Ready", "Go", "Unknown", "Normal"]
+    },
+    {
+      "send": "eCommitFailed",
+      "expect": ["start_backoff"],
+      "active": ["Retry", "Online", "Named", "Ready", "Go", "Unknown", "Normal"]
+    },
+    {
+      "send": "eBackoffDone",
+      "expect": ["stop_backoff", "report_fetching", "ask_manifest"],
+      "active": ["Learning", "Online", "Named", "Ready", "Go", "Unknown", "Normal"]
+    },
+    {
+      "reset": true,
+      "guards": { "budget_left": false, "retries_left": false },
+      "expect": [],
+      "active": ["Starting", "Offline", "Nothing", "Ready", "Not Now", "Unknown", "Booting"],
+      "doc": "Over the day's budget the fetch waits and checks again (O-26)."
+    },
+    {
+      "send": "eBootNormal",
+      "expect": ["report_idle"],
+      "active": ["Idle", "Offline", "Nothing", "Ready", "Not Now", "Unknown", "Normal"]
+    },
+    {
+      "send": "eOnline",
+      "expect": ["publish_state"],
+      "active": ["Idle", "Online", "Nothing", "Ready", "Not Now", "Unknown", "Normal"]
+    },
+    {
+      "send": "eRelease",
+      "expect": ["report_fetching", "ask_manifest"],
+      "active": ["Learning", "Online", "Named", "Ready", "Not Now", "Unknown", "Normal"]
+    },
+    {
+      "send": "eManifest",
+      "expect": ["stop_wait", "compare"],
+      "active": ["Comparing", "Online", "Named", "Ready", "Not Now", "Unknown", "Normal"]
+    },
+    {
+      "send": "eFetch",
+      "expect": ["report_waiting_budget", "start_budget_wait"],
+      "active": ["Over Budget", "Online", "Named", "Ready", "Not Now", "Unknown", "Normal"]
+    },
+    {
+      "send": "eBudgetCheck",
+      "expect": ["start_budget_wait"],
+      "active": ["Over Budget", "Online", "Named", "Ready", "Not Now", "Unknown", "Normal"]
+    },
+    {
+      "guards": { "budget_left": true },
+      "send": "eBudgetCheck",
+      "expect": ["stop_budget_wait", "count_update", "report_fetching", "ask_chunk"],
+      "active": ["Fetching", "Online", "Named", "Ready", "Not Now", "Unknown", "Normal"]
+    },
+    {
+      "reset": true,
+      "guards": { "budget_left": false, "retries_left": false },
+      "expect": [],
+      "active": ["Starting", "Offline", "Nothing", "Ready", "Not Now", "Unknown", "Booting"],
+      "doc": "Nothing to do when every artifact is the manifest's; an artifact already waiting is only verified, and a damaged one fetched again (O-15, O-19)."
+    },
+    {
+      "send": "eBootNormal",
+      "expect": ["report_idle"],
+      "active": ["Idle", "Offline", "Nothing", "Ready", "Not Now", "Unknown", "Normal"]
+    },
+    {
+      "send": "eOnline",
+      "expect": ["publish_state"],
+      "active": ["Idle", "Online", "Nothing", "Ready", "Not Now", "Unknown", "Normal"]
+    },
+    {
+      "send": "eRelease",
+      "expect": ["report_fetching", "ask_manifest"],
+      "active": ["Learning", "Online", "Named", "Ready", "Not Now", "Unknown", "Normal"]
+    },
+    {
+      "send": "eManifest",
+      "expect": ["stop_wait", "compare"],
+      "active": ["Comparing", "Online", "Named", "Ready", "Not Now", "Unknown", "Normal"]
+    },
+    {
+      "send": "eUpToDate",
+      "expect": ["report_idle"],
+      "active": ["Up To Date", "Online", "Named", "Ready", "Not Now", "Unknown", "Normal"]
+    },
+    {
+      "send": "eRelease",
+      "expect": ["report_fetching", "ask_manifest"],
+      "active": ["Learning", "Online", "Named", "Ready", "Not Now", "Unknown", "Normal"]
+    },
+    {
+      "send": "eManifest",
+      "expect": ["stop_wait", "compare"],
+      "active": ["Comparing", "Online", "Named", "Ready", "Not Now", "Unknown", "Normal"]
+    },
+    {
+      "send": "eHaveAll",
+      "expect": ["report_verifying", "verify"],
+      "active": ["Verifying", "Online", "Named", "Ready", "Not Now", "Unknown", "Normal"]
+    },
+    {
+      "send": "eDamaged",
+      "expect": ["report_fetching", "ask_chunk"],
+      "active": ["Fetching", "Online", "Named", "Ready", "Not Now", "Unknown", "Normal"]
+    }
+  ]
+}

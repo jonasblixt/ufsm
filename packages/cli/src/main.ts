@@ -34,6 +34,8 @@ import {
 } from "@ufsm/core";
 import { locate, locationText, sheets } from "@ufsm/core/diagram";
 import { flatten, lowerToIr, printIr, hex32 } from "@ufsm/core/pipeline";
+import { runExport } from "./export";
+import { runMcp } from "./mcp/index";
 
 const USAGE = `ufsm ${UFSM_VERSION}
 
@@ -73,6 +75,15 @@ Usage:
          [--class-name C] [--signal-queue n] [--max-microsteps n] [--debug-info] [--trace]
                                          Generate <Class>.cs (overrides targets.csharp, options; docs/backend-csharp.md)
   ufsm schema [-o file]                  The JSON Schema of format v1 (stdout without -o)
+  ufsm export <model.ufsm> [-o out.svg|out.png] [--sheet n] [--frame] [--width px]
+                                         Draw a sheet as the editor exports it (default <model>.svg)
+  ufsm mcp [--headless | --connect port] [--in model.ufsm]
+                                         MCP server on stdio for AI agents (docs/mcp.md)
+  ufsm mcp setup [--client id]... [--headless] [--dry-run]
+                                         Register the MCP server with AI clients: claude-code, claude-desktop,
+                                         cursor, vscode, all (default: those installed); only the "ufsm" entry changes
+  ufsm mcp remove [--client id]... [--dry-run]
+                                         Remove the "ufsm" entry from the clients' configs
   ufsm --version
 
 All commands accept v0 (legacy) and v1 files; v0 files are converted in memory.`;
@@ -443,18 +454,31 @@ ${USAGE}`);
   }
 }
 
-try {
-  process.exitCode = main(process.argv.slice(2));
-} catch (e) {
-  if (
-    e instanceof UfsmFormatError ||
-    e instanceof MachineError ||
-    e instanceof CodegenError ||
-    (e as NodeJS.ErrnoException).code === "ENOENT"
-  ) {
-    console.error(`ufsm: ${(e as Error).message}`);
-    process.exitCode = e instanceof CodegenError ? 2 : 1;
-  } else {
-    throw e;
+const args = process.argv.slice(2);
+// the commands that run asynchronously
+const ASYNC: Record<string, (argv: string[]) => Promise<number>> = { mcp: runMcp, export: runExport };
+const run = args[0] !== undefined ? ASYNC[args[0]] : undefined;
+if (run)
+  run(args.slice(1)).then(
+    (code) => (process.exitCode = code),
+    (e: unknown) => {
+      console.error(`ufsm ${args[0]}: ${e instanceof Error ? e.message : String(e)}`);
+      process.exitCode = 1;
+    },
+  );
+else
+  try {
+    process.exitCode = main(args);
+  } catch (e) {
+    if (
+      e instanceof UfsmFormatError ||
+      e instanceof MachineError ||
+      e instanceof CodegenError ||
+      (e as NodeJS.ErrnoException).code === "ENOENT"
+    ) {
+      console.error(`ufsm: ${(e as Error).message}`);
+      process.exitCode = e instanceof CodegenError ? 2 : 1;
+    } else {
+      throw e;
+    }
   }
-}

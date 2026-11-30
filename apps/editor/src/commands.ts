@@ -8,6 +8,7 @@
  * followed from fsm/KEYMAP.md to here with one search.
  */
 import { UFSM_VERSION } from "@ufsm/core";
+import { layoutRegion } from "@ufsm/core/edit";
 import type { App } from "./app";
 import { TOOL_KEYS, TOOL_NAMES, type ToolId } from "./palette";
 import { baseName, inTauri, windowControls } from "./platform";
@@ -48,6 +49,31 @@ export function createCommands(app: App): Commands {
       "-",
       { label: "Clear Recently Opened", run: () => void app.files.clearRecent() },
     ];
+  };
+
+  /**
+   * Edit › Tidy Up: lay out the regions of the selected state, or else the sheet shown, with everything inside them
+   * (core's layoutRegion), as one undo step.
+   */
+  const tidyUp = (direction: "right" | "down"): void => {
+    const d = ws.active;
+    if (!d) return;
+    const v = ws.single();
+    const regions = v?.kind === "state" && v.regions?.length ? v.regions.map((r) => r.id) : [d.sheet.id];
+    let misfit: string[] = [];
+    ws.edit((x) => {
+      const reports = regions.flatMap((id) => layoutRegion(x, id, { direction, recursive: true }).sheets);
+      misfit = reports
+        .filter((r) => !r.fits)
+        .map((r) => `sheet ${r.sheet} (${r.w}×${r.h}, ${r.paper} holds ${r.area.w}×${r.area.h})`);
+    });
+    const what = v?.kind === "state" && v.regions?.length ? `Tidied up ${v.name}` : "Tidied up the sheet";
+    // the layout never changes the paper or the sheets: say what does not fit, and what would help
+    ws.say(
+      misfit.length
+        ? `${what}, but ${misfit.join(", ")} does not fit: a bigger paper (Project tab) or a state on its own sheet would.`
+        : `${what}.`,
+    );
   };
 
   const list: Command[] = [
@@ -205,6 +231,18 @@ export function createCommands(app: App): Commands {
       keys: "A V",
       run: () => app.edits.addBendPointToSelected(),
       enabled: singleTransition,
+    },
+    {
+      id: "tidyUp",
+      label: "Tidy Up",
+      run: () => tidyUp("right"),
+      enabled: hasDoc,
+    },
+    {
+      id: "tidyUpDown",
+      label: "Tidy Up Top to Bottom",
+      run: () => tidyUp("down"),
+      enabled: hasDoc,
     },
     {
       id: "convertToS",
@@ -374,6 +412,9 @@ export function createCommands(app: App): Commands {
         "-",
         "selectAll",
         "clearSelection",
+        "-",
+        "tidyUp",
+        "tidyUpDown",
       ],
     ]),
     menu("Add", [

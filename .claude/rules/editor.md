@@ -31,7 +31,9 @@ apps/editor/            @ufsm/editor: Vite + TypeScript frontend, laid out after
                         the stored relative form); search-items.ts (what the search finds, search.ts ranks); automation.ts
                         (`window.ufsm`); export-svg.ts (File › Export SVG: one sheet, with or without the frame, in the
                         theme's light colors) over svg.ts (a Canvas 2D context that writes SVG, so render.ts draws the
-                        export too; no DOM); update-controller.ts (the title bar's update button, Restart to Update asks about
+                        export too; no DOM); agent-controller.ts (AI agents: Settings › Agents starts the shell's
+                        control channel, agents.rs; tool calls from `ufsm mcp` run on the active machine with core's
+                        callTool, one undo step per batch; screenshots rasterize the SVG export); update-controller.ts (the title bar's update button, Restart to Update asks about
                         unsaved changes) over updates.ts (the update flow after VS Code: when to check, download, phases
                         and their texts; no DOM, tested with a fake host and clock)
   src/hit.ts            hit testing, rubber band, bounds (no DOM: label widths come from a measure, render.ts has the
@@ -88,7 +90,8 @@ apps/editor/            @ufsm/editor: Vite + TypeScript frontend, laid out after
 
 The editor exposes `window.ufsm` for automation: `load(text, name)`, `newModel()`,
 `worldToScreen(x, y)`, `selectedName()`, `selectedIds()`, `select(ids)`, `serialize()`,
-`box(id)`, `annotation(id)` (a note's or frame's box, an arrow's ends), `textEditing()`, `route(id)`, `actionBlock(id)` (a state's action block layout from core, plus `hiddenMarkerScreen`, the screen centre of its hidden-lines marker), `problems()` (the design rule check's findings), `exportSvg(frame?)` (the sheet shown as File › Export SVG writes it), `handles()` (with screen positions), `undo()`, `redo()`,
+`box(id)`, `annotation(id)` (a note's or frame's box, an arrow's ends), `textEditing()`, `route(id)`, `actionBlock(id)` (a state's action block layout from core, plus `hiddenMarkerScreen`, the screen centre of its hidden-lines marker), `problems()` (the design rule check's findings), `exportSvg(frame?)` (the sheet shown as File › Export SVG writes it), `agentCall(name, args)` (an MCP tool on the
+editor's agent host, as `ufsm mcp` calls it through the shell), `handles()` (with screen positions), `undo()`, `redo()`,
 `canUndo()`, `canRedo()`, `isDirty()`, `tabs()`, `activateTab(i)`, `closeTab(i, force)`, `view()`,
 `tool()`, `pickTool(id)`, `status()`, `panelTab()`, `openSearch(text)`, `search(text)` (the rows the search lists: label, kind, detail, machine, checked), `theme()` (id, inputs, appearance), `zoom()` (UI zoom %), `settings()` (settings.json text), `updates()` (the updater's
 phase, `running` version), simulator: `simStart()`, `simStop()`, `simSend(event)`,

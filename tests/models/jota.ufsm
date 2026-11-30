@@ -1,0 +1,682 @@
+{
+  "format": "ufsm",
+  "version": 1,
+  "name": "jota",
+  "doc": "jota's device engine: the steps of doc/jota.md 7.1 (learn, compare, fetch, verify, wait, commit, trial, report). Messages, topics, installers and the fetch bookkeeping are hand-written C behind the actions; the inputs are regions tested with state guards.",
+  "declarations": {
+    "events": [
+      { "id": "ev1", "name": "eOnline" },
+      { "id": "ev2", "name": "eOffline" },
+      { "id": "ev3", "name": "eRelease" },
+      { "id": "ev4", "name": "eNone" },
+      { "id": "ev5", "name": "eHold" },
+      { "id": "ev6", "name": "eReady" },
+      { "id": "ev7", "name": "eAppGo" },
+      { "id": "ev8", "name": "eAppNotNow" },
+      { "id": "ev9", "name": "eAppWell" },
+      { "id": "ev10", "name": "eBootNormal" },
+      { "id": "ev11", "name": "eBootTrial" },
+      { "id": "ev12", "name": "eBackoffDone" },
+      { "id": "ev13", "name": "eManifest" },
+      { "id": "ev14", "name": "eChunk" },
+      { "id": "ev15", "name": "eNoAnswer" },
+      { "id": "ev16", "name": "eUpToDate" },
+      { "id": "ev17", "name": "eRefused" },
+      { "id": "ev18", "name": "eHaveAll" },
+      { "id": "ev19", "name": "eFetch" },
+      { "id": "ev20", "name": "eBudgetCheck" },
+      { "id": "ev21", "name": "eWritten" },
+      { "id": "ev22", "name": "eFetched" },
+      { "id": "ev23", "name": "eVerified" },
+      { "id": "ev24", "name": "eDamaged" },
+      { "id": "ev25", "name": "eCommitted" },
+      { "id": "ev26", "name": "eCommitFailed" }
+    ],
+    "signals": [],
+    "actions": [
+      { "id": "act1", "name": "publish_state" },
+      { "id": "act2", "name": "report_idle" },
+      { "id": "act3", "name": "report_trial" },
+      { "id": "act4", "name": "report_failed" },
+      { "id": "act5", "name": "start_backoff" },
+      { "id": "act6", "name": "stop_backoff" },
+      { "id": "act7", "name": "restart" },
+      { "id": "act8", "name": "confirm" },
+      { "id": "act9", "name": "report_fetching" },
+      { "id": "act10", "name": "ask_manifest" },
+      { "id": "act11", "name": "stop_wait" },
+      { "id": "act12", "name": "ask_chunk" },
+      { "id": "act13", "name": "compare" },
+      { "id": "act14", "name": "report_waiting_budget" },
+      { "id": "act15", "name": "start_budget_wait" },
+      { "id": "act16", "name": "stop_budget_wait" },
+      { "id": "act17", "name": "write_chunk" },
+      { "id": "act18", "name": "report_verifying" },
+      { "id": "act19", "name": "verify" },
+      { "id": "act20", "name": "report_waiting_service" },
+      { "id": "act21", "name": "report_waiting_app" },
+      { "id": "act22", "name": "ask_application" },
+      { "id": "act23", "name": "report_committing" },
+      { "id": "act24", "name": "commit" },
+      { "id": "act25", "name": "count_miss" },
+      { "id": "act26", "name": "count_update" }
+    ],
+    "guards": [{ "id": "grd1", "name": "retries_left" }, { "id": "grd2", "name": "budget_left" }]
+  },
+  "machine": {
+    "root": {
+      "id": "r0",
+      "name": "Root",
+      "states": [
+        { "id": "s1", "kind": "initial" },
+        {
+          "id": "s2",
+          "kind": "state",
+          "name": "Jota",
+          "regions": [
+            {
+              "id": "r1",
+              "name": "Steps",
+              "states": [
+                { "id": "s22", "kind": "initial" },
+                {
+                  "id": "s23",
+                  "kind": "state",
+                  "name": "Starting",
+                  "doc": "Until punchboot's state is read"
+                },
+                {
+                  "id": "s24",
+                  "kind": "state",
+                  "name": "Trial",
+                  "doc": "7.1 step 7: a new system that confirms once it is online and the application is well (O-18). jota never resets it",
+                  "entry": [{ "call": "act3" }]
+                },
+                {
+                  "id": "s25",
+                  "kind": "state",
+                  "name": "Following",
+                  "doc": "Follows wanted: a new release or attempt starts the update again, a cleared wanted gives up an update that isn't committed",
+                  "regions": [
+                    {
+                      "id": "r8",
+                      "states": [
+                        { "id": "s27", "kind": "initial" },
+                        {
+                          "id": "s28",
+                          "kind": "state",
+                          "name": "Idle",
+                          "doc": "Nothing wanted",
+                          "entry": [{ "call": "act2" }]
+                        },
+                        {
+                          "id": "s29",
+                          "kind": "state",
+                          "name": "Update",
+                          "doc": "Working on the wanted release, from its manifest to the commit",
+                          "regions": [
+                            {
+                              "id": "r9",
+                              "states": [
+                                { "id": "s33", "kind": "initial" },
+                                {
+                                  "id": "s34",
+                                  "kind": "state",
+                                  "name": "Transfer",
+                                  "doc": "Asking the broker for one retained message at a time, the manifest and then each chunk (4.1, 4.3), and handling each as it comes",
+                                  "regions": [
+                                    {
+                                      "id": "r10",
+                                      "states": [
+                                        { "id": "s35", "kind": "shallow-history" },
+                                        {
+                                          "id": "s36",
+                                          "kind": "state",
+                                          "name": "Learning",
+                                          "doc": "7.1 step 1: subscribed to the manifest of the wanted release, waiting for it",
+                                          "entry": [{ "call": "act9" }, { "call": "act10" }],
+                                          "exit": [{ "call": "act11" }]
+                                        },
+                                        {
+                                          "id": "s37",
+                                          "kind": "state",
+                                          "name": "Comparing",
+                                          "doc": "7.1 step 2: the manifest decoded and checked, each artifact's installer looked up and its SHA-256 compared with what the device has",
+                                          "entry": [{ "call": "act13" }]
+                                        },
+                                        {
+                                          "id": "s38",
+                                          "kind": "state",
+                                          "name": "Fetching",
+                                          "doc": "7.1 step 3: subscribed to the next chunk, waiting for it",
+                                          "entry": [{ "call": "act9" }, { "call": "act12" }],
+                                          "exit": [{ "call": "act11" }]
+                                        },
+                                        {
+                                          "id": "s39",
+                                          "kind": "state",
+                                          "name": "Writing",
+                                          "doc": "The installer takes the chunk and writes it where the artifact waits; it can refuse the artifact at any chunk (O-16)",
+                                          "entry": [{ "call": "act17" }]
+                                        }
+                                      ]
+                                    }
+                                  ]
+                                },
+                                {
+                                  "id": "s40",
+                                  "kind": "state",
+                                  "name": "Verifying",
+                                  "doc": "7.1 step 4: every fetched artifact in full where it waits (O-10)",
+                                  "entry": [{ "call": "act18" }, { "call": "act19" }]
+                                },
+                                {
+                                  "id": "s41",
+                                  "kind": "state",
+                                  "name": "Waiting",
+                                  "doc": "7.1 step 5: until the service and the application have both said yes (O-17)",
+                                  "regions": [
+                                    {
+                                      "id": "r11",
+                                      "states": [
+                                        { "id": "s42", "kind": "initial" },
+                                        {
+                                          "id": "s43",
+                                          "kind": "state",
+                                          "name": "On Service",
+                                          "entry": [{ "call": "act20" }]
+                                        },
+                                        {
+                                          "id": "s44",
+                                          "kind": "state",
+                                          "name": "On Application",
+                                          "entry": [{ "call": "act21" }, { "call": "act22" }]
+                                        }
+                                      ]
+                                    }
+                                  ]
+                                },
+                                {
+                                  "id": "s45",
+                                  "kind": "state",
+                                  "name": "Committing",
+                                  "doc": "7.1 step 6: every artifact in the manifest's order, the application last (O-20)",
+                                  "entry": [{ "call": "act23" }, { "call": "act24" }]
+                                },
+                                {
+                                  "id": "s46",
+                                  "kind": "state",
+                                  "name": "Paused",
+                                  "doc": "The connection is lost: go on with the message that was waited for once it is back (4.3)"
+                                },
+                                {
+                                  "id": "s47",
+                                  "kind": "state",
+                                  "name": "Backoff",
+                                  "doc": "Three misses: 1 min, doubling to 1 h, then ask again. The phase and the progress stay (4.3)",
+                                  "entry": [{ "call": "act5" }],
+                                  "exit": [{ "call": "act6" }]
+                                },
+                                {
+                                  "id": "s48",
+                                  "kind": "state",
+                                  "name": "Over Budget",
+                                  "doc": "The day's updates are used up (O-26): wait before the fetch begins",
+                                  "entry": [{ "call": "act14" }, { "call": "act15" }],
+                                  "exit": [{ "call": "act16" }],
+                                  "internal": [
+                                    {
+                                      "id": "t41",
+                                      "on": "ev20",
+                                      "guard": [{ "call": "grd2", "not": true }],
+                                      "do": [{ "call": "act15" }]
+                                    }
+                                  ]
+                                }
+                              ]
+                            }
+                          ]
+                        },
+                        {
+                          "id": "s30",
+                          "kind": "state",
+                          "name": "Up To Date",
+                          "doc": "The device runs the wanted release: every artifact has the manifest's SHA-256 (O-15)",
+                          "entry": [{ "call": "act2" }]
+                        },
+                        {
+                          "id": "s31",
+                          "kind": "state",
+                          "name": "Failed",
+                          "doc": "The device won't try this release again by itself (O-19), until wanted changes",
+                          "entry": [{ "call": "act4" }]
+                        },
+                        {
+                          "id": "s32",
+                          "kind": "state",
+                          "name": "Retry",
+                          "doc": "A commit that failed: the whole update again after the back-off, from the manifest",
+                          "entry": [{ "call": "act5" }],
+                          "exit": [{ "call": "act6" }]
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "id": "s26",
+                  "kind": "state",
+                  "name": "Restarting",
+                  "doc": "Every artifact committed: the one reset (O-20). restart() doesn't return on the device",
+                  "entry": [{ "call": "act7" }]
+                }
+              ]
+            },
+            {
+              "id": "r2",
+              "name": "Link",
+              "states": [
+                { "id": "s3", "kind": "initial" },
+                {
+                  "id": "s4",
+                  "kind": "state",
+                  "name": "Offline",
+                  "doc": "Not connected to the broker, or connected and the subscription to wanted not acknowledged yet"
+                },
+                {
+                  "id": "s5",
+                  "kind": "state",
+                  "name": "Online",
+                  "doc": "Connected, and the broker has acknowledged the subscription to wanted: the device has read its wanted (O-18)",
+                  "entry": [{ "call": "act1" }]
+                }
+              ]
+            },
+            {
+              "id": "r3",
+              "name": "Wanted",
+              "states": [
+                { "id": "s6", "kind": "initial" },
+                {
+                  "id": "s7",
+                  "kind": "state",
+                  "name": "Nothing",
+                  "doc": "No retained wanted, or a cleared one"
+                },
+                {
+                  "id": "s8",
+                  "kind": "state",
+                  "name": "Named",
+                  "doc": "wanted names a release. eRelease comes each time the release or its attempt changes"
+                }
+              ]
+            },
+            {
+              "id": "r4",
+              "name": "Commit",
+              "states": [
+                { "id": "s9", "kind": "initial" },
+                {
+                  "id": "s10",
+                  "kind": "state",
+                  "name": "Ready",
+                  "doc": "wanted's commit is ready, or absent: commit as soon as verified (O-17)"
+                },
+                {
+                  "id": "s11",
+                  "kind": "state",
+                  "name": "Hold",
+                  "doc": "wanted's commit is hold: fetch and verify, then wait (O-17)"
+                }
+              ]
+            },
+            {
+              "id": "r5",
+              "name": "Application",
+              "states": [
+                { "id": "s12", "kind": "initial" },
+                {
+                  "id": "s13",
+                  "kind": "state",
+                  "name": "Not Now",
+                  "doc": "The application doesn't allow a commit: it drives an output, a behaviour is busy, its install window is closed"
+                },
+                {
+                  "id": "s14",
+                  "kind": "state",
+                  "name": "Go",
+                  "doc": "The application has parked what it drives and allows the commit and its reset (O-17)"
+                }
+              ]
+            },
+            {
+              "id": "r6",
+              "name": "Health",
+              "states": [
+                { "id": "s15", "kind": "initial" },
+                {
+                  "id": "s16",
+                  "kind": "state",
+                  "name": "Unknown",
+                  "doc": "The application hasn't said yet that it is well"
+                },
+                {
+                  "id": "s17",
+                  "kind": "state",
+                  "name": "Well",
+                  "doc": "The application reports itself well: one of the conditions of a confirmation (O-18)"
+                }
+              ]
+            },
+            {
+              "id": "r7",
+              "name": "Boot",
+              "states": [
+                { "id": "s18", "kind": "initial" },
+                {
+                  "id": "s19",
+                  "kind": "state",
+                  "name": "Booting",
+                  "doc": "punchboot's state not read yet"
+                },
+                {
+                  "id": "s20",
+                  "kind": "state",
+                  "name": "Normal",
+                  "doc": "The booted system is verified in punchboot's state: no trial"
+                },
+                {
+                  "id": "s21",
+                  "kind": "state",
+                  "name": "On Trial",
+                  "doc": "The booted system is enabled and not verified: a trial that this system has to confirm"
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "transitions": [
+      { "id": "t1", "from": "s1", "to": "s2" },
+      { "id": "t2", "from": "s3", "to": "s4" },
+      { "id": "t3", "from": "s4", "to": "s5", "on": "ev1" },
+      { "id": "t4", "from": "s5", "to": "s4", "on": "ev2" },
+      { "id": "t5", "from": "s6", "to": "s7" },
+      { "id": "t6", "from": "s7", "to": "s8", "on": "ev3" },
+      { "id": "t7", "from": "s8", "to": "s7", "on": "ev4" },
+      { "id": "t8", "from": "s9", "to": "s10" },
+      { "id": "t9", "from": "s10", "to": "s11", "on": "ev5" },
+      { "id": "t10", "from": "s11", "to": "s10", "on": "ev6" },
+      { "id": "t11", "from": "s12", "to": "s13" },
+      { "id": "t12", "from": "s13", "to": "s14", "on": "ev7" },
+      { "id": "t13", "from": "s14", "to": "s13", "on": "ev8" },
+      { "id": "t14", "from": "s15", "to": "s16" },
+      { "id": "t15", "from": "s16", "to": "s17", "on": "ev9" },
+      { "id": "t16", "from": "s18", "to": "s19" },
+      { "id": "t17", "from": "s19", "to": "s20", "on": "ev10" },
+      { "id": "t18", "from": "s19", "to": "s21", "on": "ev11" },
+      { "id": "t19", "from": "s22", "to": "s23" },
+      { "id": "t20", "from": "s23", "to": "s25", "auto": true, "guard": [{ "in": "s20" }] },
+      { "id": "t21", "from": "s23", "to": "s24", "auto": true, "guard": [{ "in": "s21" }] },
+      {
+        "id": "t22",
+        "from": "s24",
+        "to": "s25",
+        "auto": true,
+        "guard": [{ "in": "s5" }, { "in": "s17" }],
+        "do": [{ "call": "act8" }]
+      },
+      { "id": "t23", "from": "s27", "to": "s28" },
+      { "id": "t24", "from": "s28", "to": "s29", "auto": true, "guard": [{ "in": "s8" }] },
+      { "id": "t25", "from": "s25", "to": "s29", "on": "ev3" },
+      { "id": "t26", "from": "s25", "to": "s28", "on": "ev4" },
+      { "id": "t27", "from": "s29", "to": "s31", "on": "ev17" },
+      { "id": "t28", "from": "s32", "to": "s29", "on": "ev12" },
+      { "id": "t30", "from": "s35", "to": "s36" },
+      { "id": "t31", "from": "s42", "to": "s43" },
+      { "id": "t32", "from": "s36", "to": "s37", "on": "ev13" },
+      {
+        "id": "t33",
+        "from": "s37",
+        "to": "s38",
+        "on": "ev19",
+        "guard": [{ "call": "grd2" }],
+        "do": [{ "call": "act26" }]
+      },
+      { "id": "t34", "from": "s38", "to": "s39", "on": "ev14" },
+      { "id": "t35", "from": "s39", "to": "s38", "on": "ev21" },
+      { "id": "t36", "from": "s39", "to": "s40", "on": "ev22" },
+      { "id": "t37", "from": "s37", "to": "s40", "on": "ev18" },
+      { "id": "t38", "from": "s37", "to": "s30", "on": "ev16" },
+      {
+        "id": "t39",
+        "from": "s37",
+        "to": "s48",
+        "on": "ev19",
+        "guard": [{ "call": "grd2", "not": true }]
+      },
+      {
+        "id": "t40",
+        "from": "s48",
+        "to": "s38",
+        "on": "ev20",
+        "guard": [{ "call": "grd2" }],
+        "do": [{ "call": "act26" }]
+      },
+      {
+        "id": "t43",
+        "from": "s34",
+        "to": "s47",
+        "on": "ev15",
+        "guard": [{ "call": "grd1", "not": true }]
+      },
+      {
+        "id": "t45",
+        "from": "s34",
+        "to": "s46",
+        "auto": true,
+        "guard": [{ "in": "s5", "not": true }]
+      },
+      { "id": "t47", "from": "s40", "to": "s41", "on": "ev23" },
+      { "id": "t48", "from": "s40", "to": "s38", "on": "ev24" },
+      { "id": "t49", "from": "s43", "to": "s44", "auto": true, "guard": [{ "in": "s10" }] },
+      { "id": "t50", "from": "s44", "to": "s43", "auto": true, "guard": [{ "in": "s11" }] },
+      { "id": "t51", "from": "s44", "to": "s45", "auto": true, "guard": [{ "in": "s14" }] },
+      { "id": "t52", "from": "s45", "to": "s26", "on": "ev25" },
+      { "id": "t53", "from": "s45", "to": "s32", "on": "ev26" },
+      { "id": "t54", "from": "s33", "to": "s36" },
+      { "id": "t56", "from": "s47", "to": "s34", "on": "ev12" },
+      { "id": "t57", "from": "s46", "to": "s34", "auto": true, "guard": [{ "in": "s5" }] },
+      {
+        "id": "t58",
+        "from": "s34",
+        "to": "s34",
+        "on": "ev15",
+        "guard": [{ "call": "grd1" }],
+        "do": [{ "call": "act25" }]
+      }
+    ]
+  },
+  "diagram": {
+    "paper": "A1",
+    "states": {
+      "s1": { "x": 320, "y": 680, "w": 20, "h": 20 },
+      "s2": { "x": 400, "y": 40, "w": 620, "h": 1300 },
+      "s22": { "x": 430, "y": 1510, "w": 20, "h": 20 },
+      "s23": { "x": 360, "y": 1590, "w": 160, "h": 80 },
+      "s24": { "x": 360, "y": 1770, "w": 160, "h": 80 },
+      "s25": { "x": 820, "y": 940, "w": 3090, "h": 1380 },
+      "s27": { "x": 1550, "y": 70, "w": 20, "h": 20 },
+      "s28": { "x": 1480, "y": 150, "w": 160, "h": 80 },
+      "s29": { "x": 70, "y": 330, "w": 2980, "h": 800 },
+      "s33": { "x": 460, "y": 80, "w": 20, "h": 20 },
+      "s34": { "x": 120, "y": 190, "w": 1440, "h": 220 },
+      "s35": { "x": 40, "y": 110, "w": 20, "h": 20 },
+      "s36": { "x": 120, "y": 70, "w": 280, "h": 100 },
+      "s37": { "x": 520, "y": 80, "w": 160, "h": 80 },
+      "s38": { "x": 870, "y": 70, "w": 260, "h": 100 },
+      "s39": { "x": 1240, "y": 70, "w": 160, "h": 100 },
+      "s40": { "x": 1750, "y": 190, "w": 260, "h": 220 },
+      "s41": { "x": 2130, "y": 70, "w": 400, "h": 460 },
+      "s42": { "x": 190, "y": 70, "w": 20, "h": 20 },
+      "s43": { "x": 40, "y": 150, "w": 320, "h": 80 },
+      "s44": { "x": 40, "y": 330, "w": 320, "h": 80 },
+      "s45": { "x": 2670, "y": 400, "w": 260, "h": 80 },
+      "s46": { "x": 380, "y": 500, "w": 160, "h": 100 },
+      "s47": { "x": 130, "y": 500, "w": 160, "h": 100 },
+      "s48": { "x": 990, "y": 490, "w": 260, "h": 160 },
+      "s30": { "x": 670, "y": 1240, "w": 160, "h": 80 },
+      "s31": { "x": 1480, "y": 1240, "w": 160, "h": 80 },
+      "s32": { "x": 2740, "y": 1220, "w": 270, "h": 100 },
+      "s26": { "x": 4050, "y": 1610, "w": 160, "h": 200 },
+      "s3": { "x": 40, "y": 170, "w": 20, "h": 20 },
+      "s4": { "x": 120, "y": 130, "w": 160, "h": 100 },
+      "s5": { "x": 390, "y": 130, "w": 160, "h": 100 },
+      "s6": { "x": 40, "y": 350, "w": 20, "h": 20 },
+      "s7": { "x": 120, "y": 310, "w": 160, "h": 100 },
+      "s8": { "x": 390, "y": 310, "w": 160, "h": 100 },
+      "s9": { "x": 40, "y": 530, "w": 20, "h": 20 },
+      "s10": { "x": 120, "y": 490, "w": 160, "h": 100 },
+      "s11": { "x": 380, "y": 490, "w": 160, "h": 100 },
+      "s12": { "x": 40, "y": 710, "w": 20, "h": 20 },
+      "s13": { "x": 120, "y": 670, "w": 160, "h": 100 },
+      "s14": { "x": 410, "y": 670, "w": 160, "h": 100 },
+      "s15": { "x": 40, "y": 880, "w": 20, "h": 20 },
+      "s16": { "x": 120, "y": 850, "w": 160, "h": 80 },
+      "s17": { "x": 390, "y": 850, "w": 160, "h": 80 },
+      "s18": { "x": 40, "y": 1040, "w": 20, "h": 20 },
+      "s19": { "x": 120, "y": 1010, "w": 160, "h": 80 },
+      "s20": { "x": 420, "y": 1010, "w": 160, "h": 80 },
+      "s21": { "x": 420, "y": 1170, "w": 160, "h": 80 }
+    },
+    "regions": {
+      "r1": { "h": 60, "offPage": true },
+      "r2": { "h": 180 },
+      "r3": { "h": 180 },
+      "r4": { "h": 180 },
+      "r5": { "h": 180 },
+      "r6": { "h": 160 }
+    },
+    "transitions": {
+      "t1": { "route": "s" },
+      "t2": { "route": "s" },
+      "t3": { "route": "s" },
+      "t4": { "route": "s" },
+      "t5": { "route": "s" },
+      "t6": { "route": "s" },
+      "t7": { "route": "s" },
+      "t8": { "route": "s" },
+      "t9": { "route": "s" },
+      "t10": { "route": "s" },
+      "t11": { "route": "s" },
+      "t12": { "route": "s" },
+      "t13": { "route": "s" },
+      "t14": { "route": "s" },
+      "t15": { "route": "s" },
+      "t16": { "route": "s" },
+      "t17": { "route": "s" },
+      "t18": { "route": "s", "from": { "side": "bottom", "offset": 80 } },
+      "t19": { "route": "s" },
+      "t20": { "route": "s" },
+      "t21": { "route": "s", "from": { "side": "bottom", "offset": 80 } },
+      "t22": {
+        "route": "s",
+        "from": { "side": "right", "offset": 40 },
+        "to": { "side": "left", "offset": 870 }
+      },
+      "t23": { "route": "s" },
+      "t24": { "route": "s" },
+      "t25": {
+        "route": "s",
+        "from": { "side": "bottom", "offset": 1870 },
+        "to": { "side": "bottom", "offset": 1700 },
+        "label": { "x": 20, "y": -10, "w": 120 }
+      },
+      "t26": { "route": "s", "from": { "side": "right", "offset": 250 } },
+      "t27": { "route": "s" },
+      "t28": {
+        "route": "s",
+        "to": { "side": "bottom", "offset": 2760 },
+        "label": { "x": -110, "y": -40, "w": 160 }
+      },
+      "t30": { "route": "s" },
+      "t31": { "route": "s" },
+      "t32": { "route": "s" },
+      "t33": { "route": "s" },
+      "t34": {
+        "route": "s",
+        "from": { "side": "right", "offset": 30 },
+        "to": { "side": "left", "offset": 30 }
+      },
+      "t35": {
+        "route": "s",
+        "from": { "side": "left", "offset": 70 },
+        "to": { "side": "right", "offset": 70 },
+        "label": { "x": 8, "y": -22, "w": 120 }
+      },
+      "t36": {
+        "route": "s",
+        "to": { "side": "left", "offset": 120 },
+        "label": { "x": 50, "y": -50, "w": 214 }
+      },
+      "t37": {
+        "route": "s",
+        "from": { "side": "top", "offset": 80 },
+        "to": { "side": "top", "offset": 200 },
+        "jog": { "y": 120 }
+      },
+      "t38": {
+        "route": "s",
+        "from": { "side": "bottom", "offset": 40 },
+        "to": { "side": "top", "offset": 80 }
+      },
+      "t39": {
+        "route": "s",
+        "from": { "side": "bottom", "offset": 120 },
+        "to": { "side": "left", "offset": 80 }
+      },
+      "t40": { "route": "s" },
+      "t43": {
+        "route": "s",
+        "from": { "side": "bottom", "offset": 60 },
+        "label": { "x": -120, "y": -40, "w": 160 }
+      },
+      "t45": {
+        "route": "s",
+        "from": { "side": "bottom", "offset": 380 },
+        "to": { "side": "top", "offset": 120 }
+      },
+      "t47": { "route": "s" },
+      "t48": {
+        "route": "s",
+        "from": { "side": "top", "offset": 60 },
+        "to": { "side": "top", "offset": 130 },
+        "jog": { "y": 160 }
+      },
+      "t49": { "route": "s" },
+      "t50": { "route": "s" },
+      "t51": { "route": "s", "label": { "x": 60, "y": -60, "w": 120 } },
+      "t52": { "route": "s", "label": { "x": 100, "y": -50, "w": 204 } },
+      "t53": { "route": "s", "from": { "side": "bottom", "offset": 180 } },
+      "t54": { "route": "s", "to": { "side": "top", "offset": 230 } },
+      "t56": {
+        "route": "s",
+        "to": { "side": "bottom", "offset": 120 },
+        "label": { "x": 10, "y": -55, "w": 160 }
+      },
+      "t57": {
+        "route": "s",
+        "from": { "side": "top", "offset": 50 },
+        "to": { "side": "bottom", "offset": 310 },
+        "label": { "x": -110, "y": -15, "w": 120 }
+      },
+      "t58": {
+        "route": "s",
+        "from": { "side": "left", "offset": 50 },
+        "to": { "side": "top", "offset": 30 }
+      }
+    }
+  },
+  "target": "c"
+}

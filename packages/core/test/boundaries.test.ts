@@ -55,6 +55,7 @@ const ALLOWED: Record<string, string[]> = {
   ir: ["format", "semantics"],
   backends: ["format", "model", "check", "semantics", "ir", "runtime", "version"],
   verify: ["format", "semantics", "ir", "runtime"],
+  agent: ["format", "model", "diagram", "edit", "check", "semantics", "runtime", "interp", "backends"],
 };
 
 /** Files allowed one more folder than their folder is, with the reason. */
@@ -65,6 +66,11 @@ const EXCEPTIONS: Record<string, { folders: string[]; why: string }> = {
   },
   "format/load.ts": { folders: ["v0"], why: "reading a file of either version" },
   "check/diagram.ts": { folders: ["diagram"], why: "the diagram rules measure the layout" },
+  "check/readability.ts": { folders: ["diagram"], why: "the readability rules measure the drawing" },
+  "edit/auto-layout.ts": {
+    folders: ["check"],
+    why: "of the drawings that fit the paper, the layout keeps the one the readability rules find least wrong",
+  },
 };
 
 describe("import boundaries", () => {
@@ -124,6 +130,51 @@ describe("import boundaries", () => {
           .map((s) => `${relative(editor, f)} imports ${s}`),
       );
     assert.deepEqual(problems, []);
+  });
+
+  it("the CLI draws through @ufsm/editor/drawing only, which reaches no DOM, Tauri, Preact or panel code", () => {
+    const cli = join(repoRoot, "packages/cli/src");
+    const fromCli = walk(cli).flatMap((f) =>
+      imports(f)
+        .filter((s) => s.startsWith("@ufsm/editor") && s !== "@ufsm/editor/drawing")
+        .map((s) => `${relative(repoRoot, f)} imports ${s}`),
+    );
+    assert.deepEqual(fromCli, []);
+    // every file the drawing entry reaches, and what they import from outside the editor
+    const editorSrc = join(repoRoot, "apps/editor/src");
+    const seen = new Set<string>();
+    const outside: string[] = [];
+    const visit = (file: string): void => {
+      if (seen.has(file)) return;
+      seen.add(file);
+      for (const spec of imports(file)) {
+        if (spec.startsWith(".")) {
+          const target = normalize(join(dirname(file), spec));
+          if (target.endsWith(".json")) continue;
+          visit(existsSync(`${target}.ts`) ? `${target}.ts` : `${target}.tsx`);
+        } else outside.push(spec);
+      }
+    };
+    visit(join(editorSrc, "drawing.ts"));
+    const files = [...seen].map((f) => relative(editorSrc, f).split(sep).join("/"));
+    assert.deepEqual(
+      files.filter((f) => f.endsWith(".tsx") || ["platform.ts", "app.ts", "shell.ts", "workspace.ts"].includes(f)),
+      [],
+      `drawing.ts reaches ${files.join(", ")}`,
+    );
+    assert.deepEqual(
+      [...new Set(outside)].filter((s) => !s.startsWith("@ufsm/core")),
+      [],
+      "only core from outside the editor",
+    );
+    for (const f of seen) {
+      const text = readFileSync(f, "utf8").replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, "");
+      // a DOM global used at load time would break the CLI; inside functions it is fine only where the CLI never calls
+      assert.ok(
+        !/^(?:const|let|export const)[^=]*=\s*(?:window|document|navigator)/m.test(text),
+        `${f} touches the DOM at load`,
+      );
+    }
   });
 
   it("the editor and the CLI use core through its entry points", () => {

@@ -10,7 +10,7 @@
  * off-page region.
  */
 import { HEADER, actionBlock } from "./action-block";
-import { commonRegion, type DocIndex } from "../model/doc-index";
+import { ancestors, commonRegion, type DocIndex } from "../model/doc-index";
 import {
   GRID,
   type EdgeEnd,
@@ -20,8 +20,11 @@ import {
   type Side,
   type State,
   type StateLayout,
+  type Transition,
 } from "../format/model";
 import { autoSides, defaultLabel, labelAnchor, sRoute, sideLength, sideTowards, type JogAxis } from "./route";
+import { LABEL_LINE_H, estimateLabelWidth, layoutTransitionLabel } from "./label-text";
+import { transitionLabel } from "../model/labels";
 
 export interface Point {
   x: number;
@@ -172,6 +175,62 @@ interface ResolvedEnds {
   toPinned: boolean;
   stagger: number;
   lane: number;
+  /**
+   * A straight route of a there-and-back pair between facing sides: its default label goes to the far side of its
+   * line ("below" a horizontal line, "left" of a vertical one), so the pair's labels do not meet between the lines.
+   */
+  labelSide?: "below" | "left";
+}
+
+const OPPOSITE: Readonly<Record<Side, Side>> = { left: "right", right: "left", top: "bottom", bottom: "top" };
+
+/**
+ * Which end of a transition encloses the other: "from" for a transition from a composite state into its own contents
+ * (`On -> On/Dimming`), "to" for one from inside a state to that state, else undefined.
+ */
+function enclosingEnd(index: DocIndex, t: Transition): "from" | "to" | undefined {
+  if (t.from === t.to) return undefined;
+  if (ancestors(index, t.to).some((s) => s.id === t.from)) return "from";
+  if (ancestors(index, t.from).some((s) => s.id === t.to)) return "to";
+  return undefined;
+}
+
+/**
+ * The side a route between a composite state and a vertex inside it uses on both, so that the line runs inside the
+ * composite, straight across the gap between the two borders: of the composite's sides whose stretch of that gap (as
+ * wide as the inner vertex) is clear of the other vertices drawn inside, the nearest; the top last, since the line
+ * would cross the composite's name. With no side clear, the nearest.
+ */
+function nestedSide(index: DocIndex, outerId: Id, innerId: Id): Side {
+  const outer = vertexBox(index, outerId),
+    inner = vertexBox(index, innerId);
+  const sheet = sheetOfVertex(index, outerId);
+  const between = new Set(ancestors(index, innerId).map((s) => s.id));
+  const others: Box[] = [];
+  for (const [id] of index.vertices)
+    if (id !== innerId && !between.has(id) && sheetOfVertex(index, id) === sheet)
+      if (ancestors(index, id).some((s) => s.id === outerId)) others.push(vertexBox(index, id));
+  const corridor = (side: Side): Box => {
+    switch (side) {
+      case "right":
+        return { x: inner.x + inner.w, y: inner.y, w: outer.x + outer.w - (inner.x + inner.w), h: inner.h };
+      case "left":
+        return { x: outer.x, y: inner.y, w: inner.x - outer.x, h: inner.h };
+      case "bottom":
+        return { x: inner.x, y: inner.y + inner.h, w: inner.w, h: outer.y + outer.h - (inner.y + inner.h) };
+      case "top":
+        return { x: inner.x, y: outer.y, w: inner.w, h: inner.y - outer.y };
+    }
+  };
+  const overlaps = (a: Box, b: Box): boolean =>
+    a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+  const gaps: [Side, number][] = (["right", "left", "bottom", "top"] as const).map((side) => {
+    const c = corridor(side);
+    const gap = side === "left" || side === "right" ? c.w : c.h;
+    const blocked = others.some((o) => overlaps(o, c));
+    return [side, gap + (blocked ? 1e6 : 0) + (side === "top" ? 1e4 : 0)];
+  });
+  return gaps.reduce((best, g) => (g[1] < best[1] ? g : best))[0];
 }
 
 const resolvedCache = new WeakMap<DocIndex, Map<Id, ResolvedEnds>>();
@@ -221,6 +280,9 @@ function resolveSEnds(index: DocIndex): Map<Id, ResolvedEnds> {
         lane: 0,
       });
       return;
+    } else if (enclosingEnd(index, t)) {
+      const outer = enclosingEnd(index, t) === "from";
+      sf = st = nestedSide(index, outer ? t.from : t.to, outer ? t.to : t.from);
     } else [sf, st] = autoSides(a, b);
     const centre = (x: Box): Point => ({ x: x.x + x.w / 2, y: x.y + x.h / 2 });
     out.set(t.id, {
@@ -255,6 +317,8 @@ function resolveSEnds(index: DocIndex): Map<Id, ResolvedEnds> {
   const groups = new Map<string, Pending[]>();
   const exactOffsets = new Map<string, number>();
   for (const p of pending) groups.set(`${p.vertex} ${p.side}`, [...(groups.get(`${p.vertex} ${p.side}`) ?? []), p]);
+  const pinned = pinnedEnds(index);
+  straightenFacing(index, groups, out, pinned);
   for (const list of groups.values()) {
     const box = vertexBox(index, list[0]!.vertex);
     const side = list[0]!.side;
@@ -272,11 +336,14 @@ function resolveSEnds(index: DocIndex): Map<Id, ResolvedEnds> {
       exactOffsets.set(`${p.id} ${p.end}`, exact[i]!);
     });
   }
+  alignLoneEnds(index, pending, out, pinned);
+  alignNested(index, out, pinned);
   // Snapping can put both ends of a U (same side) level with each other, which folds the route back on itself: such
-  // routes keep their exact automatic offsets.
+  // routes keep their exact automatic offsets. A route into a composite's own contents is no U: level is straight.
   for (const [id, r] of out) {
     if (r.from.side !== r.to.side || (r.fromPinned && r.toPinned)) continue;
     const t = index.transitions.get(id)!;
+    if (enclosingEnd(index, t)) continue;
     const along = (v: Id, end: EdgeEnd): number => {
       const pt = attachPoint(index, v, end);
       return end.side === "left" || end.side === "right" ? pt.y : pt.x;
@@ -299,6 +366,202 @@ function resolveSEnds(index: DocIndex): Map<Id, ResolvedEnds> {
   return out;
 }
 
+/**
+ * Where the ends stored in the file (pinned S ends and every free route's ends) attach, per vertex and side: the
+ * coordinate along the side.
+ */
+function pinnedEnds(index: DocIndex): Map<string, number[]> {
+  const out = new Map<string, number[]>();
+  const layouts = index.doc.diagram?.transitions ?? {};
+  for (const t of index.doc.machine.transitions) {
+    const e = layouts[t.id];
+    if (!e || !index.vertices.has(t.from) || !index.vertices.has(t.to)) continue;
+    for (const [vertex, end] of [
+      [t.from, e.from],
+      [t.to, e.to],
+    ] as const) {
+      if (!end) continue;
+      const pt = attachPoint(index, vertex, end);
+      const key = `${vertex} ${end.side}`;
+      out.set(key, [...(out.get(key) ?? []), end.side === "left" || end.side === "right" ? pt.y : pt.x]);
+    }
+  }
+  return out;
+}
+
+/** True when an automatic end at `along` would land on (within a grid step of) an end the file pins there. */
+function nearPinned(pinned: Map<string, number[]>, vertex: Id, side: Side, along: number): boolean {
+  return (pinned.get(`${vertex} ${side}`) ?? []).some((v) => Math.abs(v - along) < GRID);
+}
+
+/**
+ * Two facing sides whose automatic ends all belong to routes between those two vertices (any number of them, there
+ * and back) get their ends spread over the stretch where the sides overlap, the same place on both, so every route
+ * runs straight. Each side spread on its own would put the ends at different heights and every route would jog. The
+ * groups done here are removed from `groups`; the rest are spread as before. Not done when the lines would not leave
+ * room for the default labels between them (only the outer routes' labels go outside), when an end would land on an
+ * end the file pins, or when the two vertices are drawn on different sheets.
+ */
+function straightenFacing(
+  index: DocIndex,
+  groups: Map<string, { id: Id; end: "from" | "to"; vertex: Id; side: Side; order: number }[]>,
+  out: Map<Id, ResolvedEnds>,
+  pinned: Map<string, number[]>,
+): void {
+  type P = { id: Id; end: "from" | "to"; vertex: Id; side: Side; order: number };
+  const done = new Set<string>();
+  const ends = new Map<string, P>();
+  for (const list of groups.values()) for (const p of list) ends.set(`${p.id} ${p.end}`, p);
+  for (const [key, list] of groups) {
+    if (done.has(key)) continue;
+    const partners = list.map((p) => ends.get(`${p.id} ${p.end === "from" ? "to" : "from"}`));
+    const first = partners[0];
+    if (!first || partners.some((q) => !q || q.vertex !== first.vertex || q.side !== first.side)) continue;
+    const otherKey = `${first.vertex} ${first.side}`;
+    if (first.side !== OPPOSITE[list[0]!.side] || first.vertex === list[0]!.vertex) continue;
+    if ((groups.get(otherKey)?.length ?? 0) !== list.length) continue;
+    if (sheetOfVertex(index, list[0]!.vertex) !== sheetOfVertex(index, first.vertex)) continue;
+    const a = vertexBox(index, list[0]!.vertex),
+      b = vertexBox(index, first.vertex);
+    const across = list[0]!.side === "left" || list[0]!.side === "right";
+    const lo = across ? Math.max(a.y, b.y) : Math.max(a.x, b.x);
+    const hi = across ? Math.min(a.y + a.h, b.y + b.h) : Math.min(a.x + a.w, b.x + b.w);
+    const n = list.length;
+    if (hi - lo < (n + 1) * GRID) continue;
+    // on the grid when the places stay distinct and inside the overlap; in transition order, so pairs do not cross
+    const exact = list.map((_, i) => lo + ((hi - lo) * (i + 1)) / (n + 1));
+    const snapped = exact.map((v) => Math.round(v / GRID) * GRID);
+    const at = snapped.every((v, i) => v > lo && v < hi && (i === 0 || v > snapped[i - 1]!)) ? snapped : exact;
+    const sorted = [...list].sort((u, v) => u.order - v.order);
+    if (n >= 3 && !labelsFit(index, sorted, at, across, across ? Math.abs(gapAcross(a, b, "x")) : 0)) continue;
+    const blocked = sorted.some((p, i) => {
+      const q = ends.get(`${p.id} ${p.end === "from" ? "to" : "from"}`)!;
+      return nearPinned(pinned, p.vertex, p.side, at[i]!) || nearPinned(pinned, q.vertex, q.side, at[i]!);
+    });
+    if (blocked) continue;
+    sorted.forEach((p, i) => {
+      const q = ends.get(`${p.id} ${p.end === "from" ? "to" : "from"}`)!;
+      const r = out.get(p.id)!;
+      const offsetIn = (box: Box): number => at[i]! - (across ? box.y : box.x);
+      r[p.end] = { side: p.side, offset: offsetIn(p.vertex === list[0]!.vertex ? a : b) };
+      r[q.end] = { side: q.side, offset: offsetIn(q.vertex === list[0]!.vertex ? a : b) };
+      if (n >= 2 && across && i === n - 1) r.labelSide = "below";
+      if (n >= 2 && !across && i === 0) r.labelSide = "left";
+    });
+    done.add(key);
+    done.add(otherKey);
+  }
+  for (const key of done) groups.delete(key);
+}
+
+/** Space between two boxes along one axis (negative when their extents overlap). */
+function gapAcross(a: Box, b: Box, axis: "x" | "y"): number {
+  return axis === "x"
+    ? Math.max(a.x, b.x) - Math.min(a.x + a.w, b.x + b.w)
+    : Math.max(a.y, b.y) - Math.min(a.y + a.h, b.y + b.h);
+}
+
+/**
+ * Whether straight lines at `at` (ascending, one per route in `sorted`) leave room for the routes' default labels
+ * (placedLabel): of horizontal lines the inner ones carry their label above, which must not reach the line above; of
+ * vertical lines the inner ones carry it on the right, which must stay a grid step clear of the line to the right.
+ * A label stored in the file is the author's choice and is not measured.
+ */
+function labelsFit(
+  index: DocIndex,
+  sorted: readonly { id: Id }[],
+  at: readonly number[],
+  horizontal: boolean,
+  length: number,
+): boolean {
+  const text = (id: Id, wrap: number): Box | undefined => {
+    const t = index.transitions.get(id)!;
+    if (index.doc.diagram?.transitions[id]?.label || !transitionLabel(index, t)) return undefined;
+    return layoutTransitionLabel(index, t, { x: 0, y: 0, w: wrap }, estimateLabelWidth).box;
+  };
+  for (let i = 1; i + 1 < sorted.length; i++) {
+    if (horizontal) {
+      const box = text(sorted[i]!.id, Math.max(120, Math.round(length - 16)));
+      if (box && at[i]! - at[i - 1]! < box.h) return false;
+    } else {
+      const box = text(sorted[i]!.id, 160);
+      if (box && at[i + 1]! - at[i]! < box.w + 2 * GRID) return false;
+    }
+  }
+  return true;
+}
+
+/**
+ * An automatic end alone on its side moves level with the other end of its route when the two sides face each other
+ * and that point lies on its side (a grid step clear of the corners and of the ends the file pins there): the route
+ * then runs straight instead of stepping between the spread ends of a busy side and the middle of a quiet one. Not
+ * for a route whose ends are drawn on different sheets.
+ */
+function alignLoneEnds(
+  index: DocIndex,
+  pending: readonly { id: Id; end: "from" | "to"; vertex: Id; side: Side }[],
+  out: Map<Id, ResolvedEnds>,
+  pinned: Map<string, number[]>,
+): void {
+  const count = new Map<string, number>();
+  for (const p of pending) count.set(`${p.vertex} ${p.side}`, (count.get(`${p.vertex} ${p.side}`) ?? 0) + 1);
+  for (const p of pending) {
+    if (count.get(`${p.vertex} ${p.side}`) !== 1) continue;
+    const r = out.get(p.id)!;
+    const t = index.transitions.get(p.id)!;
+    const otherEnd = p.end === "from" ? "to" : "from";
+    const other = r[otherEnd];
+    if (other.side !== OPPOSITE[p.side] || t.from === t.to) continue;
+    if (sheetOfVertex(index, t.from) !== sheetOfVertex(index, t.to)) continue;
+    const across = p.side === "left" || p.side === "right";
+    const target = attachPoint(index, otherEnd === "from" ? t.from : t.to, other);
+    const box = vertexBox(index, p.vertex);
+    const along = across ? target.y : target.x;
+    const offset = along - (across ? box.y : box.x);
+    if (offset < GRID || offset > sideLength(box, p.side) - GRID || nearPinned(pinned, p.vertex, p.side, along))
+      continue;
+    r[p.end] = { side: p.side, offset };
+  }
+}
+
+/**
+ * A route between a composite state and a vertex inside it, with both ends on the same side, runs straight across the
+ * gap between the two borders: the composite's automatic end moves level with the inner end (when that point lies on
+ * the composite's side, a grid step clear of its corners and of the ends the file pins there).
+ */
+function alignNested(index: DocIndex, out: Map<Id, ResolvedEnds>, pinned: Map<string, number[]>): void {
+  for (const [id, r] of out) {
+    const t = index.transitions.get(id)!;
+    const enclosing = enclosingEnd(index, t);
+    if (!enclosing || r.from.side !== r.to.side) continue;
+    const outerEnd = enclosing,
+      innerEnd = enclosing === "from" ? "to" : "from";
+    if (outerEnd === "from" ? r.fromPinned : r.toPinned) continue;
+    const outer = outerEnd === "from" ? t.from : t.to;
+    const inner = innerEnd === "from" ? t.from : t.to;
+    const side = r[outerEnd].side;
+    const across = side === "left" || side === "right";
+    const target = attachPoint(index, inner, r[innerEnd]);
+    const box = vertexBox(index, outer);
+    const along = across ? target.y : target.x;
+    const offset = along - (across ? box.y : box.x);
+    if (offset < GRID || offset > sideLength(box, side) - GRID || nearPinned(pinned, outer, side, along)) continue;
+    r[outerEnd] = { side, offset };
+  }
+}
+
+/**
+ * The direction an S route leaves or enters a vertex by, for sRoute: the side's outward direction, turned inward for
+ * the end on a composite state whose contents the route runs into.
+ */
+function travelSides(index: DocIndex, t: Transition, r: ResolvedEnds): [Side, Side] {
+  const enclosing = enclosingEnd(index, t);
+  return [
+    enclosing === "from" ? OPPOSITE[r.from.side] : r.from.side,
+    enclosing === "to" ? OPPOSITE[r.to.side] : r.to.side,
+  ];
+}
+
 /** Absolute polyline and label of an S route, plus how it was resolved. */
 function sGeometry(index: DocIndex, transitionId: Id): (EdgeGeometry & { info: SRouteInfo }) | undefined {
   const t = index.transitions.get(transitionId);
@@ -309,9 +572,10 @@ function sGeometry(index: DocIndex, transitionId: Id): (EdgeGeometry & { info: S
   const p = attachPoint(index, t.from, r.from),
     q = attachPoint(index, t.to, r.to);
   const jog = e.jog ? ("x" in e.jog ? { x: e.jog.x + o.x } : { y: e.jog.y + o.y }) : undefined;
-  const route = sRoute(p, r.from.side, q, r.to.side, jog, r.stagger, r.lane);
+  const [sp, sq] = travelSides(index, t, r);
+  const route = sRoute(p, sp, q, sq, jog, r.stagger, r.lane);
   const anchor = labelAnchor(route.points).anchor;
-  const rel: LabelLayout = e.label ?? defaultLabel(route.points);
+  const rel: LabelLayout = e.label ?? placedLabel(index, t, route.points, r.labelSide);
   return {
     points: route.points,
     label: { x: anchor.x + rel.x, y: anchor.y + rel.y, w: rel.w },
@@ -324,6 +588,24 @@ function sGeometry(index: DocIndex, transitionId: Id): (EdgeGeometry & { info: S
       labelAnchor: anchor,
     },
   };
+}
+
+/**
+ * The default label of an S route (route.ts's defaultLabel), kept off its own line: a label above a horizontal line
+ * that wraps is lifted by its extra lines (its last line would cross the line otherwise), and the far member of a
+ * straight pair goes below its line, or left of it (lines measured with the estimated font, plus a margin).
+ */
+function placedLabel(index: DocIndex, t: Transition, points: Point[], side: "below" | "left" | undefined): LabelLayout {
+  const rel = defaultLabel(points);
+  const { horizontal } = labelAnchor(points);
+  const text = layoutTransitionLabel(index, t, { x: 0, y: 0, w: rel.w }, estimateLabelWidth).box;
+  if (horizontal) {
+    if (side === "below") return { ...rel, y: -22 };
+    const lines = Math.round(text.h / LABEL_LINE_H);
+    return lines > 1 ? { ...rel, y: rel.y - LABEL_LINE_H * (lines - 1) } : rel;
+  }
+  if (side === "left") return { ...rel, x: -(text.w + 2 * GRID) };
+  return rel;
 }
 
 /** Resolved ends and movable segment of an S route; undefined for free routes. */

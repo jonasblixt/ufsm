@@ -301,9 +301,9 @@ The optional keys of an S route:
 
 | Key | Meaning |
 | --- | --- |
-| `from`, `to` | Pin that end to a side and offset (same shape as for free routes). Without it the side is chosen automatically: the pair of sides facing across the largest gap between the two boxes, with the ends of several edges on one side spread evenly along it (each on the nearest 10-unit grid line, unless that would make two ends coincide or put one in a corner). |
+| `from`, `to` | Pin that end to a side and offset (same shape as for free routes). Without it the side is chosen automatically: the pair of sides facing across the largest gap between the two boxes, with the ends of several edges on one side spread evenly along it (each on the nearest 10-unit grid line, unless that would make two ends coincide or put one in a corner). Two facing sides whose automatic ends all belong to edges between those two vertices (any number of them, either way) spread them over the stretch where the sides overlap instead, the same place on both, so each edge runs straight; an automatic end alone on its side lines up with the other end of its edge when that point lies on its side (10 units clear of the corners). Neither is done when an end would come within 10 units of an end pinned on the same side, when the two vertices are drawn on different sheets, or, for three edges or more, when the lines would leave no room between them for the default labels (an inner horizontal line's label must not reach the line above it, an inner vertical line's label must stay 10 units clear of the line right of it; labels estimated at 7 units per character); the ends are then spread on each side as above. |
 | `jog` | Position of the middle segment: `{ "x": n }` places a vertical jog, `{ "y": n }` a horizontal one, relative to the transition's origin (as for `via`). It applies when its axis matches the movable segment of the current route shape (so it survives moves that keep the shape); otherwise, or when absent, the jog takes its default place (centred between the ends, or just outside them for a U or a detour), with parallel edges between the same two states 14 units apart. Default places, and the stubs a U or a detour starts with, are moved to the nearest 10-unit grid line (outwards for those outside the ends) as long as the shape stays valid, so a route between grid-aligned states lies on the grid. |
-| `label` | Label box relative to the route's **label anchor**: the start of the first horizontal segment at least 40 units long, else of the longest horizontal segment, else the middle of the middle segment. Without it the label sits just above the anchor. Because it is relative, the label travels with the route. |
+| `label` | Label box relative to the route's **label anchor**: the start of the first horizontal segment at least 40 units long, else of the longest horizontal segment, else the middle of the middle segment. Without it the label sits just above the anchor (raised by its extra lines when it wraps, so its last line stays above the route), right of a vertical route; of two or more straight edges between facing sides, the lowest one's label goes below its line and the leftmost one's left of it. Because it is relative, the label travels with the route. |
 
 A self-transition on an S route with automatic ends loops around the top-right
 corner of its state.
@@ -500,7 +500,25 @@ layout, and drawings that do not fit their sheet (outside the drawing frame,
 or over the title block; see "Drawing frame and title block"; a transition's label counts, its width estimated at
 7 units per character), notes, frames and arrows whose region or attached element does not exist
 (`annotation-region`, `arrow-ref`) or whose id another element has (`annotation-id`), a `{id}` in a note that names
-nothing (`note-ref`), an arrow attached to an element on another sheet (`arrow-sheet`). Info: notes marked TODO
+nothing (`note-ref`), an arrow attached to an element on another sheet (`arrow-sheet`), and what makes a drawing hard
+to read: two transition labels drawn over each other (`label-overlap`, overlapping by 4 units or more both ways), a
+transition label drawn over a state or pseudo state, its own ends included but not the states it lies in
+(`label-over-state`, 8 units or more), an S route that steps sideways by less than 30 units on its way (`route-jog`;
+not a U, which leaves and enters on one side), a transition's line drawn through a state or pseudo state that is not
+one of its ends nor a state around them, the children of its ends included (`line-through-state`, running inside the
+vertex less a margin of 5 units, or a quarter of its size when that is smaller, for 10 units or more, or all the way
+across when what is left is thinner, as a fork or join bar is; a vertex without an area is skipped), two vertices of
+one region less than 20 units apart or over each other (`states-too-close`), the lines of two transitions drawn on top
+of each other (within 2 units) for more than 10 units (`lines-overlap`; not lines that meet at the one point of a
+vertex at one end and part at the other, such as two into a final state), a transition's line drawn through another
+transition's label text for 15 units or more inside one text line, along it or slanting through it (`line-over-label`;
+straight across one line of text is not reported), and a label whose text a border of a state around its transition
+runs through (`label-across-border`, with 8 units of text on both sides of a vertical border, 3 on both sides of a
+horizontal one; other states are `label-over-state`'s), and a transition's line drawn along a state's border or
+through a composite state's name (`line-along-border`: horizontal or vertical segments within 6 units of a border and
+parallel to it, or inside the name band, for more than 20 units; the states around its ends included, since a line
+should cross their border, not follow it; a slanting segment crosses); labels measured at 7 units per character, a text line
+reaching 11 units above its baseline and 3 below. Info: notes marked TODO
 (`todo`), with the note's first line.
 
 ## Converting from v0

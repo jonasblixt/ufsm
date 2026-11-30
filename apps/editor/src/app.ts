@@ -17,9 +17,12 @@
  *   search    the search field's rows and picks (search-items.ts)
  *   textEdit  a note's text or a frame's caption typed on the canvas (text-edit.ts)
  *   updates   new versions of the desktop app: check, download, restart to update (update-controller.ts)
+ *   agents    AI agents through `ufsm mcp`: the shell's control channel, tool calls on the active machine
+ *             (agent-controller.ts)
  *   input     the pointer and modifiers of the event being handled (fsm/input.ts); `pickTool` arms a tool through
  *             the editor model (palette clicks, the Add menu)
  */
+import type { AgentController } from "./agent-controller";
 import type { CanvasState } from "./canvas/state";
 import type { CanvasView } from "./canvas/view";
 import type { Commands } from "./commands";
@@ -50,6 +53,7 @@ export interface App {
   search: SearchController;
   textEdit: TextEdit;
   updates: UpdateController;
+  agents: AgentController;
   input: InputState;
   pickTool(tool: ToolId): void;
 }

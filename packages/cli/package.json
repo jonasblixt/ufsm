@@ -1,15 +1,19 @@
 {
   "name": "@ufsm/cli",
-  "version": "0.11.0",
+  "version": "0.12.0",
   "private": true,
   "type": "module",
-  "description": "uFSM command line: inspect, check, simulate and generate code from models",
+  "description": "uFSM command line: inspect, check, simulate, draw and generate code from models; the MCP server",
   "license": "GPL-3.0-or-later",
   "scripts": {
     "start": "tsx src/main.ts",
-    "typecheck": "tsc -p ."
+    "test": "tsx --test \"test/**/*.test.ts\"",
+    "typecheck": "tsc -p . && tsc -p test"
   },
   "dependencies": {
-    "@ufsm/core": "*"
+    "@resvg/resvg-wasm": "^2.6.2",
+    "@ufsm/core": "*",
+    "@ufsm/editor": "*",
+    "dejavu-fonts-ttf": "^2.37.3"
   }
 }

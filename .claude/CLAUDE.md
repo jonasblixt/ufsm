@@ -49,10 +49,12 @@ packages/core/          @ufsm/core: everything that is not UI (folders and rules
   test/                 node:test suites (tsx); harness.ts (scripts, differential runs), random-model.ts,
                         backend-contract.ts (what every backend's tests share), {c,cpp,csharp,py,ts,rust,go}-harness.ts,
                         gate.test.ts (the validity gate), boundaries.test.ts (import rules)
-packages/cli/           @ufsm/cli: `ufsm` command (info, check, list, migrate, fmt, run, trace, flatten, ir, generate, schema)
+packages/cli/           @ufsm/cli: `ufsm` command (info, check, list, migrate, fmt, run, trace, flatten, ir, generate, schema,
+                        mcp: the MCP server for AI agents, docs/mcp.md; its tools live in core's agent/)
 apps/editor/            @ufsm/editor: Vite + TypeScript frontend after VS Code (file map in .claude/rules/editor.md)
 apps/editor/src-tauri/  Rust shell: window, dialog and fs plugins (fs reaches only dialog-picked paths), settings.json, icons,
                         updater plugin behind the update_* commands (docs/releasing.md)
+skills/                 Agent Skills served by `ufsm mcp` (ufsm-modeling: workflow + diagram style guide)
 docs/                   architecture, glossary, contributing; format-v1, semantics (normative); backend-{c,cpp,csharp,python,ts,rust,go};
                         releasing (tags, draft releases, the signed updates)
 examples/, tests/models/  models in v1 format (tests/models has canvas.ufsm, the old editor's own logic)
@@ -77,6 +79,8 @@ tests/v0/               the v0.5.3 models, unchanged: input of the v0 reader and
 | `npm run ufsm -- flatten <model> [--json]` | Show the flat tables (regions/slots, transitions, offers) |
 | `npm run ufsm -- ir <model> [--json]` | Show the IR as pseudo-code (what backends emit) |
 | `npm run ufsm -- generate <c\|cpp\|csharp\|python\|ts\|rust\|go> <model> -o <dir>` | Generate code (`--prefix` for C, `--class-name` for the others, `--signal-queue`, `--max-microsteps`, `--debug-info`, `--trace`) |
+| `npm run ufsm -- export <model> -o out.png` | Draw a sheet as File › Export SVG does (`.svg` or `.png`; `--sheet n`, `--frame`, `--width px`); the headless renderer of `ufsm mcp`'s screenshot |
+| `npm run ufsm -- mcp setup [--dry-run]` | Register `ufsm mcp` with the AI clients found (only its own entry changes; `remove` takes it out); never run it in a test against the real home (`UFSM_SETUP_HOME`) |
 | `npm run gen:editor-fsm` | Regenerate the editor model's `editor-fsm.ts` and `KEYMAP.md` after editing `editor.ufsm` |
 | `npm run gen:schema` | Regenerate `packages/core/schema/ufsm-v1.schema.json` from `src/format/schema.ts` |
 

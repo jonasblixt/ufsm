@@ -6,6 +6,7 @@
  * the canvas, and feeds the canvas's and the window's input to the editor's interaction model (fsm/editor.ufsm), whose
  * actions and guards are the canvas handler parts (canvas/keys.ts, pointer.ts, tools.ts).
  */
+import { createAgentController } from "./agent-controller";
 import { el, type App } from "./app";
 import { installAutomation } from "./automation";
 import { keyActions } from "./canvas/keys";
@@ -41,6 +42,7 @@ app.files = createFiles(app);
 app.sim = createSimController(app);
 app.search = createSearch(app);
 app.updates = createUpdateController(app);
+app.agents = createAgentController(app);
 app.shell = createShell(app);
 app.textEdit = createTextEdit(app);
 
@@ -94,7 +96,10 @@ onCloseRequested(
 app.ws.activate(undefined, true);
 onSystemAppearance(app.settings.onSystemDark);
 // The update check waits for the settings (`updates`), and the first one runs a few seconds after start anyway.
-void app.settings.load().then(() => app.updates.start());
+void app.settings.load().then(() => {
+  app.updates.start();
+  if (app.settings.settings.agents) void app.agents.setEnabled(true);
+});
 void app.files.loadRecent();
 // The panel's tab strip exists once the panel has rendered (Preact keeps the element).
 const panelTabsEl = el("panel").querySelector<HTMLElement>(".panel-tabs");

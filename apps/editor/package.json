@@ -1,8 +1,11 @@
 {
   "name": "@ufsm/editor",
-  "version": "0.11.0",
+  "version": "0.12.0",
   "private": true,
   "type": "module",
+  "exports": {
+    "./drawing": "./src/drawing.ts"
+  },
   "description": "uFSM desktop editor (Tauri shell + TypeScript frontend)",
   "license": "GPL-3.0-or-later",
   "scripts": {

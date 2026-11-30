@@ -24,7 +24,8 @@ import {
   timerMs,
   type UfsmDocument,
 } from "../src";
-import { newDocument, addVertex } from "../src/edit";
+import { newDocument, addVertex, setLabel } from "../src/edit";
+import { runSteps } from "../src/agent";
 import { edgeGeometry, vertexBox, actionBlockHeight } from "../src/diagram";
 
 const repoRoot = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
@@ -684,5 +685,309 @@ describe("design rule check", () => {
       { id: "t4", from: "j1", to: "s2", on: "ev1" },
     );
     assert.ok(checkV1(doc).some((d) => d.code === "join-trigger" && d.severity === "error"));
+  });
+});
+
+describe("design rule check: readability", () => {
+  /** Idle, then Right of it and Below it, with a transition to each (S routes, automatic ends). */
+  function three(): UfsmDocument {
+    const doc = newDocument("r");
+    runSteps(doc, [
+      { command: "state.add", params: { name: "Idle" } },
+      { command: "state.add", params: { name: "Right", right_of: "Idle", gap: 200 } },
+      { command: "state.add", params: { name: "Below", below: "Idle", gap: 200 } },
+      { command: "transition.add", params: { from: "Idle", to: "Right", on: "eRight" } },
+      { command: "transition.add", params: { from: "Idle", to: "Below", on: "eBelow" } },
+    ]);
+    return doc;
+  }
+  const readability = (doc: UfsmDocument) =>
+    checkV1(doc)
+      .filter((d) =>
+        [
+          "label-overlap",
+          "label-over-state",
+          "route-jog",
+          "line-through-state",
+          "states-too-close",
+          "lines-overlap",
+          "line-over-label",
+          "label-across-border",
+        ].includes(d.code),
+      )
+      .map((d) => [d.code, d.id]);
+  const labelAt = (doc: UfsmDocument, id: string): { x: number; y: number } => {
+    const l = edgeGeometry(indexV1(doc), id)!.label!;
+    return { x: l.x, y: l.y };
+  };
+
+  it("a clean diagram has no findings", () => {
+    assert.deepEqual(readability(three()), []);
+  });
+
+  it("label-overlap: two labels drawn over each other", () => {
+    const doc = three();
+    setLabel(doc, "t2", labelAt(doc, "t1"));
+    assert.deepEqual(readability(doc), [["label-overlap", "t2"]]);
+  });
+
+  it("label-over-state: a label drawn over a state it does not belong to", () => {
+    const doc = three();
+    const below = vertexBox(indexV1(doc), "s3");
+    // Idle -> Right's label moved onto Below (the label box starts 26 under its position)
+    setLabel(doc, "t1", { x: below.x + 10, y: below.y });
+    assert.deepEqual(readability(doc), [["label-over-state", "t1"]]);
+    // its own ends count too: a label running into its target is the common case
+    setLabel(doc, "t1", { x: vertexBox(indexV1(doc), "s2").x + 10, y: vertexBox(indexV1(doc), "s2").y });
+    assert.deepEqual(readability(doc), [["label-over-state", "t1"]]);
+    // the states around a transition do not: its label lies inside them
+    const nested = newDocument("n");
+    runSteps(nested, [
+      { command: "state.add", params: { name: "Outer", w: 600, h: 300 } },
+      { command: "state.add", params: { name: "A", in: "Outer" } },
+      { command: "state.add", params: { name: "B", in: "Outer", right_of: "A", gap: 200 } },
+      { command: "transition.add", params: { from: "A", to: "B", on: "eGo" } },
+    ]);
+    assert.deepEqual(readability(nested), []);
+  });
+
+  it("route-jog: an S route that steps sideways a little", () => {
+    const doc = three();
+    doc.diagram!.transitions["t1"] = {
+      route: "s",
+      from: { side: "right", offset: 30 },
+      to: { side: "left", offset: 50 },
+    };
+    assert.deepEqual(readability(doc), [["route-jog", "t1"]]);
+    doc.diagram!.transitions["t1"] = {
+      route: "s",
+      from: { side: "right", offset: 30 },
+      to: { side: "left", offset: 30 },
+    };
+    assert.deepEqual(readability(doc), [], "level ends: straight");
+  });
+
+  it("a route from a composite into its own contents runs inside it: level ends straight, others a jog", () => {
+    // composite P and its child C: P -> C leaves P's right side inward, into C's right side
+    const doc = newDocument("u");
+    runSteps(doc, [
+      { command: "state.add", params: { name: "P", w: 400, h: 300 } },
+      { command: "state.add", params: { name: "C", in: "P" } },
+      { command: "transition.add", params: { from: "P", to: "C", on: "eIn" } },
+    ]);
+    const index = indexV1(doc);
+    const p = vertexBox(index, "s1"),
+      c = vertexBox(index, "s2");
+    // automatic: the side nearest to C, straight across the gap
+    const auto = edgeGeometry(index, "t1")!.points;
+    assert.equal(auto.length, 2, JSON.stringify(auto));
+    assert.ok(
+      auto.every((q) => q.x >= p.x && q.x <= p.x + p.w && q.y >= p.y && q.y <= p.y + p.h),
+      "inside P",
+    );
+    assert.deepEqual(readability(doc), []);
+    // pinned 20 apart: an S inside P, which the check reports as a jog that could be lined up
+    doc.diagram!.transitions["t1"] = {
+      route: "s",
+      from: { side: "right", offset: c.y - p.y + 20 },
+      to: { side: "right", offset: 40 },
+    };
+    const pts = edgeGeometry(indexV1(doc), "t1")!.points;
+    assert.equal(pts.length, 4);
+    assert.ok(pts[1]!.x < pts[0]!.x && pts[3]!.x < pts[2]!.x, "in to the left, both ways");
+    assert.ok(
+      pts.every((q) => q.x <= p.x + p.w && q.x >= c.x + c.w),
+      "inside P, right of C",
+    );
+    assert.deepEqual(
+      readability(doc).map(([code]) => code),
+      ["route-jog"],
+    );
+  });
+
+  it("line-through-state: a line drawn through a state that is not one of its ends", () => {
+    // A, B and C in a row: A -> C runs straight through B
+    const row = newDocument("row");
+    runSteps(row, [
+      { command: "state.add", params: { name: "A" } },
+      { command: "state.add", params: { name: "B", right_of: "A", gap: 200 } },
+      { command: "state.add", params: { name: "C", right_of: "B", gap: 200 } },
+      { command: "transition.add", params: { from: "A", to: "B", on: "eB" } },
+      { command: "transition.add", params: { from: "A", to: "C", on: "eC" } },
+    ]);
+    const found = checkV1(row).filter((d) => d.code === "line-through-state");
+    assert.deepEqual(
+      found.map((d) => d.id),
+      ["t2"],
+    );
+    assert.match(found[0]!.message, /A -> C \(eC\) runs through 'B'/);
+    assert.equal(found[0]!.severity, "warning");
+    // a fork bar is thinner than the 10 units a line must run inside: straight across it counts
+    runSteps(row, [{ command: "pseudo.add", params: { kind: "fork" } }]);
+    const fork = [...indexV1(row).vertices.values()].find((v) => v.vertex.kind === "fork")!.vertex.id;
+    const boxA = vertexBox(indexV1(row), "s1");
+    row.diagram!.states[fork] = { x: boxA.x + boxA.w + 100, y: boxA.y - 20, w: 10, h: boxA.h + 40 };
+    assert.deepEqual(
+      readability(row).filter(([, id]) => id === "t1"),
+      [["line-through-state", "t1"]],
+    );
+    // a child of an end counts (the line seems to start there); the states around the ends do not
+    const nested = newDocument("n");
+    runSteps(nested, [
+      { command: "state.add", params: { name: "Outer", w: 800, h: 300 } },
+      { command: "state.add", params: { name: "A", in: "Outer" } },
+      { command: "state.add", params: { name: "B", in: "Outer", right_of: "A", gap: 200 } },
+      { command: "state.add", params: { name: "X", below: "Outer", gap: 200 } },
+      { command: "transition.add", params: { from: "A", to: "B", on: "eGo" } },
+      { command: "transition.add", params: { from: "A", to: "X", on: "eOut" } },
+    ]);
+    assert.deepEqual(readability(nested), [], "A -> X leaves through Outer, its own ancestor");
+    // Outer -> X from Outer's left side straight across to its right, then down to X: through A and B
+    runSteps(nested, [{ command: "transition.add", params: { from: "Outer", to: "X", on: "eAcross" } }]);
+    const across = nested.machine.transitions.at(-1)!.id;
+    const index = indexV1(nested);
+    const outer = vertexBox(index, "s1");
+    const a = vertexBox(index, "s2");
+    const x = vertexBox(index, "s4");
+    const mid = a.y + a.h / 2;
+    nested.diagram!.transitions[across] = {
+      from: { side: "left", offset: mid - outer.y },
+      to: { side: "top", offset: x.w / 2 },
+      via: [
+        [outer.x + outer.w + 40, mid],
+        [outer.x + outer.w + 40, x.y - 40],
+        [x.x + x.w / 2, x.y - 40],
+      ],
+    };
+    assert.deepEqual(
+      readability(nested).filter(([code]) => code === "line-through-state"),
+      [["line-through-state", across]],
+    );
+  });
+
+  it("line-through-state: a vertex without an area is not run through (it made every line a finding)", () => {
+    const doc = three();
+    doc.machine.root.states.push({ id: "z1", kind: "state", name: "Flat" });
+    doc.diagram!.states["z1"] = { x: 900, y: 900, w: 0, h: 0 };
+    assert.deepEqual(readability(doc), []);
+  });
+
+  it("lines-overlap: two lines drawn on top of each other along a stretch", () => {
+    const doc = newDocument("o");
+    runSteps(doc, [
+      { command: "state.add", params: { name: "A" } },
+      { command: "state.add", params: { name: "B", right_of: "A", gap: 200 } },
+      { command: "transition.add", params: { from: "A", to: "B", on: "eGo" } },
+      { command: "transition.add", params: { from: "B", to: "A" } },
+    ]);
+    const pin = (go: number, back: number): void => {
+      doc.diagram!.transitions["t1"] = {
+        route: "s",
+        from: { side: "right", offset: go },
+        to: { side: "left", offset: go },
+      };
+      doc.diagram!.transitions["t2"] = {
+        route: "s",
+        from: { side: "left", offset: back },
+        to: { side: "right", offset: back },
+      };
+    };
+    pin(30, 30);
+    const found = checkV1(doc).filter((d) => d.code === "lines-overlap");
+    assert.deepEqual(
+      found.map((d) => d.id),
+      ["t2"],
+    );
+    assert.match(found[0]!.message, /A -> B \(eGo\) and B -> A .*drawn on top of each other for 200 units/);
+    pin(30, 40);
+    assert.ok(!checkV1(doc).some((d) => d.code === "lines-overlap"), "10 apart: two lines");
+    pin(30, 60);
+    assert.deepEqual(readability(doc), [], "30 apart: two lines");
+    // lines merging into the one point of a final state, from different sources, are not one line hiding another
+    const merge = newDocument("m");
+    runSteps(merge, [
+      { command: "state.add", params: { name: "A" } },
+      { command: "state.add", params: { name: "B", below: "A", gap: 60 } },
+      { command: "pseudo.add", params: { kind: "final", right_of: "A", gap: 200 } },
+    ]);
+    const final = merge.machine.root.states[2]!.id;
+    runSteps(merge, [
+      { command: "transition.add", params: { from: "A", to: final, on: "eA" } },
+      { command: "transition.add", params: { from: "B", to: final, on: "eB" } },
+    ]);
+    const [ma, mb] = ["t1", "t2"].map((id) => edgeGeometry(indexV1(merge), id)!.points);
+    assert.deepEqual(ma!.at(-1), mb!.at(-1), "one end point");
+    assert.equal(ma![0]!.y, mb!.at(-2)!.y, "the last stretch shared");
+    assert.deepEqual(readability(merge), []);
+  });
+
+  it("line-over-label: a line drawn through another transition's label text", () => {
+    // Idle -> Below's label moved onto Idle -> Right's line, its text along the line
+    const doc = three();
+    const index = indexV1(doc);
+    const line = edgeGeometry(index, "t1")!.points;
+    const idle = vertexBox(index, "s1");
+    setLabel(doc, "t2", { x: idle.x + idle.w + 100, y: line[0]!.y - 40 });
+    assert.deepEqual(readability(doc), [["line-over-label", "t1"]]);
+    // straight across a text line is not reported: Idle -> Right's label crossed by Idle -> Below's vertical line
+    const across = three();
+    const down = edgeGeometry(indexV1(across), "t2")!.points;
+    setLabel(across, "t1", { x: down[0]!.x - 20, y: idle.y + idle.h });
+    assert.deepEqual(readability(across), []);
+  });
+
+  it("label-across-border: a label across the border of a state around its transition", () => {
+    const nested = newDocument("n");
+    runSteps(nested, [
+      { command: "state.add", params: { name: "Outer", w: 600, h: 300 } },
+      { command: "state.add", params: { name: "A", in: "Outer" } },
+      { command: "state.add", params: { name: "B", in: "Outer", right_of: "A", gap: 200 } },
+      { command: "transition.add", params: { from: "A", to: "B", on: "eGoSomewhere" } },
+    ]);
+    assert.deepEqual(readability(nested), []);
+    const index = indexV1(nested);
+    const outer = vertexBox(index, "s1"),
+      a = vertexBox(index, "s2");
+    // Outer's right side runs through the label's text (84 units wide): 40 inside, 44 outside
+    const below = a.y + a.h + 20;
+    setLabel(nested, "t1", { x: outer.x + outer.w - 40, y: below });
+    const found = checkV1(nested).filter((d) => d.code === "label-across-border");
+    assert.deepEqual(readability(nested), [["label-across-border", "t1"]], "and not label-over-state");
+    assert.match(found[0]!.message, /across the border of 'Outer'/);
+    // its bottom side under the text, the letters standing on it
+    setLabel(nested, "t1", { x: a.x, y: outer.y + outer.h - 40 });
+    assert.deepEqual(readability(nested), [["label-across-border", "t1"]]);
+    // just inside is fine
+    setLabel(nested, "t1", { x: outer.x + outer.w - 100, y: below });
+    assert.deepEqual(readability(nested), []);
+    setLabel(nested, "t1", { x: a.x, y: outer.y + outer.h - 50 });
+    assert.deepEqual(readability(nested), []);
+  });
+
+  it("states-too-close: two vertices of one region with less than 20 units between them", () => {
+    const doc = newDocument("close");
+    runSteps(doc, [
+      { command: "state.add", params: { name: "Idle" } },
+      { command: "state.add", params: { name: "Right", right_of: "Idle", gap: 200 } },
+    ]);
+    const idle = doc.diagram!.states["s1"]!;
+    const right = doc.diagram!.states["s2"]!;
+    right.x = idle.x + idle.w + 20;
+    assert.deepEqual(readability(doc), [], "20 apart");
+    right.x = idle.x + idle.w + 10;
+    assert.deepEqual(readability(doc), [["states-too-close", "s2"]]);
+    right.x = idle.x + idle.w - 30;
+    const over = checkV1(doc).find((d) => d.code === "states-too-close");
+    assert.match(over!.message, /'Idle' and 'Right' are drawn over each other/);
+  });
+
+  it("are warnings, and the examples have none", () => {
+    for (const f of readdirSync(join(repoRoot, "examples")).filter((n) => n.endsWith(".ufsm"))) {
+      const doc = loadModel(readFileSync(join(repoRoot, "examples", f), "utf8")).doc;
+      assert.deepEqual(readability(doc), [], f);
+    }
+    const doc = three();
+    setLabel(doc, "t2", labelAt(doc, "t1"));
+    assert.ok(checkV1(doc).every((d) => d.code !== "label-overlap" || d.severity === "warning"));
   });
 });
