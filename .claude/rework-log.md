@@ -813,3 +813,14 @@ Measured over the 21 valid legacy models (864 KB):
   agent.test (transition.layout from/to/jog/label), boundaries (edit/auto-layout.ts may use check/readability).
   Found while doing it: the MCP server process keeps the code it started with, so a pull while it runs is invisible
   to the agent until the client reconnects.
+- 2026-11-30 A4e, from diffing jota.ufsm laid out by Claude (poetato 0e790cf) with Jonas's touch-up (4ce8dfd): about
+  thirty changes, nearly all of one kind: states moved level or stretched (Restarting 80 -> 200, Verifying 120 -> 220,
+  Retry 160 -> 270 wide) so lines run straight, outcomes under their source in source order, Backoff and Paused side by
+  side with parallel lines, Trial under Starting. Measured with the new drawingMetrics: straight 39 -> 45 of 52, jogs
+  6 -> 3, bends 23 -> 11, crossings 1 -> 0, length 14360 -> 10880. Also one behaviour change in the touch-up (a
+  self-transition made internal: the retry no longer asked again), which the recorded trace catches at step 19.
+  Engine on all 44 models: readability findings 161 -> 134 (before.json of A4d vs now), jota 6 findings, 40
+  straight, 5 jogs. The first straightening guard read boxes through an index whose diagram had already moved (boxes
+  are computed live): spans are now kept as numbers. The compare tool and the stale-server notice came from a
+  subagent (agent/compare.ts, cli/mcp/versions.ts, cli/mcp/code-version.ts; tests compare.test.ts, versions.test.ts).
+  transition.layout's label now puts the text exactly where asked (the anchor snaps; the text is corrected after).

@@ -429,7 +429,19 @@ Goal (Jonas): an experience like SolidCraft's MCP, and diagrams that agents draw
       thickest vertex in any rank), and the region shrinks to what they take; the route repair counts a line along a
       composite's border or name as bad; rule `line-along-border`; `transition.layout` takes `from`/`to` sides,
       `jog` and `label` (an agent could not draw a line by hand before); the style guide says how
-- [ ] A4d follow-ups: the fit search is slow on big sheets (jota 5 s, canvas 2 s): each candidate it scores is a full
+- [x] A4e (2026-11-30, from comparing jota.ufsm as laid out with a person's touch-up of it): the layout places vertices
+      off the main line where their lines attach (a least-squares fit in order, both ways, within the row) and orders
+      a rank by where lines leave a composite; a straightening pass after the layout moves a line's end vertex level
+      with the other end or stretches the target (twice its size at most, +120), kept when the drawing scores better
+      and every vertex stays on its side of its siblings; `drawingMetrics` (lines, straight, jogs, bends, crossings,
+      length) in the layout's score and in `layout.region`'s reply per sheet; tests/models/jota.ufsm (the touched-up
+      drawing) with tests/traces/jota.json, and a ratchet test against it; `compare` tool (the open machine against a
+      file or git revision, behaviour first) and a stale-server notice (subagent); skill: keep a trace beside a model
+      and replay it after every change, a polish step, compare after a person's touch-up; style guide: Polishing
+- [ ] A4d/A4e follow-ups: the straightening's guard (each vertex keeps its side of every sibling) also refuses moves a
+      person makes (Committing down level with a state inside Waiting): narrow it to the siblings it could pass; jota's
+      ratchet stands at 40 straight, 5 jogs, 3 crossings, 6 findings against the person's 45, 3, 0, 0;
+      test_completion has one finding more (3); the fit search is slow on big sheets (jota 3 s, canvas 4 s): each candidate it scores is a full
       layout with repair, and the best drawing of jota on A2 (one row per region) still falls outside the 8 kept; the
       router knows no composite borders as obstacles, so a line out of a nested state to a neighbour of its composite
       still runs in the margin when its best way is around (jota needed six lines pinned by hand); sibling columns of

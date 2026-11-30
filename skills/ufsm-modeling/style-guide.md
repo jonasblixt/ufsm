@@ -123,6 +123,27 @@ enters the target's bottom 40 from its left end, and runs the segment between th
 segment). Use it for a line out of a nested state that would otherwise run along its composite's border: take it out
 below the composite, along the gap, and up into its target. A straight line or an L has no movable segment.
 
+## Polishing
+
+What a person changes after the layout, measured on a 26-state machine they touched up by hand (straight lines from
+39 to 45 of 52, jogs 6 to 3, corners 23 to 11, a quarter less line, no crossings):
+
+- **Straight lines by moving or stretching, not by routing.** A line that steps sideways between two states is made
+  straight by moving one end level with the other (`vertex.move`), or by stretching the target a little so the line
+  meets its side (`vertex.resize`): a state twice as tall to catch a line reads better than a jog. This holds across a
+  composite's border too: line up the state inside with the state outside.
+- **Outcomes under their source.** A state that a line from inside a composite leads to (a result, an error, a retry)
+  stands right under the state the line leaves, so the line drops straight; outcomes of one composite stand in a row in
+  the order of their sources, so no lines cross.
+- **There and back as two parallel lines.** A state left for a while and returned from (a back-off, a pause) stands
+  beside the line it leaves from, its two lines straight and parallel; several such states side by side, the same
+  size, rather than one under the other.
+- **A side trip across the flow.** A state on a detour (`A -> B -> C` beside `A -> C`) stands next to `A`, across the
+  flow, and its line on to `C` runs parallel to `A -> C`.
+- **Siblings in a row share their size**, and states in a column their width.
+- **Self-transition or internal transition.** An internal transition draws no loop, but it is not the same: it runs no
+  exit and entry actions. Keep the loop when those actions do the work (asking again, restarting a timer).
+
 ## Looking at it
 
 Take a `screenshot` of every sheet and look at it the way a reviewer would:
