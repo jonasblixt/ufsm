@@ -410,3 +410,73 @@ export function checkReadability(index: DocIndex): Diagnostic[] {
   }
   return out;
 }
+
+/** Numbers that say how a drawing reads, beside the warnings: for the layout to compare drawings, and for an agent. */
+export interface DrawingMetrics {
+  /** Transitions drawn (both ends on the sheet). */
+  lines: number;
+  /** Of them, drawn as one straight segment. */
+  straight: number;
+  /** Corners, summed over all lines. */
+  bends: number;
+  /** S routes that step sideways between ends almost level: a Z that could have been straight (any size). */
+  jogs: number;
+  /** Points where two lines cross. */
+  crossings: number;
+  /** Summed length of the lines. */
+  length: number;
+}
+
+/** {@link DrawingMetrics} of the lines on one sheet (`sheet`), or of every sheet. */
+export function drawingMetrics(index: DocIndex, sheet?: Region): DrawingMetrics {
+  const polylines: Point[][] = [];
+  const m: DrawingMetrics = { lines: 0, straight: 0, bends: 0, jogs: 0, crossings: 0, length: 0 };
+  for (const t of index.doc.machine.transitions) {
+    const on = sheetOfRegion(index, commonRegion(index, t.from, t.to));
+    if (sheet && on !== sheet) continue;
+    if (sheetOfVertex(index, t.from) !== on || sheetOfVertex(index, t.to) !== on) continue;
+    const g = edgeGeometry(index, t.id);
+    if (!g || g.points.length < 2) continue;
+    const pts = g.points;
+    polylines.push(pts);
+    m.lines++;
+    if (pts.length === 2) m.straight++;
+    m.bends += pts.length - 2;
+    for (let k = 1; k < pts.length; k++)
+      m.length += Math.abs(pts[k]!.x - pts[k - 1]!.x) + Math.abs(pts[k]!.y - pts[k - 1]!.y);
+    if (pts.length === 4) {
+      const [p0, p1, p2, p3] = pts as [Point, Point, Point, Point];
+      const z =
+        (p0.y === p1.y && p2.y === p3.y && p1.x === p2.x && Math.sign(p1.x - p0.x) === Math.sign(p3.x - p2.x)) ||
+        (p0.x === p1.x && p2.x === p3.x && p1.y === p2.y && Math.sign(p1.y - p0.y) === Math.sign(p3.y - p2.y));
+      if (z) m.jogs++;
+    }
+  }
+  for (let i = 0; i < polylines.length; i++)
+    for (let j = i + 1; j < polylines.length; j++) {
+      const a = polylines[i]!,
+        b = polylines[j]!;
+      for (let k = 1; k < a.length; k++)
+        for (let l = 1; l < b.length; l++) {
+          const p = a[k - 1]!,
+            q = a[k]!,
+            r = b[l - 1]!,
+            s = b[l]!;
+          const ph = p.y === q.y,
+            rh = r.y === s.y;
+          if (ph === rh) continue;
+          const [h0, h1, v0, v1] = ph ? [p, q, r, s] : [r, s, p, q];
+          const x = v0.x,
+            y = h0.y;
+          if (
+            x > Math.min(h0.x, h1.x) &&
+            x < Math.max(h0.x, h1.x) &&
+            y > Math.min(v0.y, v1.y) &&
+            y < Math.max(v0.y, v1.y)
+          )
+            m.crossings++;
+        }
+    }
+  m.length = Math.round(m.length);
+  return m;
+}

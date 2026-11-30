@@ -75,9 +75,9 @@ import {
   type Box,
   type Point,
 } from "../diagram/geometry";
-import { diagramOf, followTransitions, regionLayoutOf } from "./layout";
+import { diagramOf, followTransitions, limitsOf, moveVertices, regionLayoutOf } from "./layout";
 import { growToFit } from "./fit";
-import { checkReadability } from "../check/readability";
+import { checkReadability, drawingMetrics } from "../check/readability";
 import { BAR_THICKNESS, NEW_BAR_LENGTH, NEW_STATE_H, NEW_STATE_W, PSEUDO_SIZE } from "./create";
 
 export type LayoutDirection = "right" | "down";
@@ -475,25 +475,32 @@ function crossings(layers: Node[][]): number {
 }
 
 /** Order within ranks (barycenter sweeps, main line first) and lanes (as straight as the order allows). */
-function orderAndLanes(layers: Node[][]): void {
+function orderAndLanes(layers: Node[][], frac: (x: Node, y: Node) => number = () => 0): void {
   const sortBy = (layer: Node[], side: "prev" | "next"): void => {
     const pos = new Map<Node, number>();
     for (const l of layers) l.forEach((x, i) => pos.set(x, i));
     const key = new Map<Node, number>();
     for (const x of layer) {
+      // a neighbour's place, refined by where in it the line ends (a state inside a composite): several states joined
+      // to one composite come in the order of where their lines leave it
       const nb = x[side];
-      key.set(x, x.main ? -Infinity : nb.length ? nb.reduce((s, y) => s + pos.get(y)!, 0) / nb.length : pos.get(x)!);
+      key.set(
+        x,
+        x.main ? -Infinity : nb.length ? nb.reduce((s, y) => s + pos.get(y)! + frac(x, y), 0) / nb.length : pos.get(x)!,
+      );
     }
     const before = new Map(layer.map((x, i) => [x, i]));
     layer.sort((p, q) => key.get(p)! - key.get(q)! || before.get(p)! - before.get(q)!);
   };
   let best = layers.map((l) => [...l]);
   let bestN = crossings(layers);
-  for (let it = 0; it < 12 && bestN > 0; it++) {
+  // the first two sweeps always run, and are kept unless they cross more: they put vertices in the order of where
+  // their lines attach even when no order would cross
+  for (let it = 0; it < 12 && (bestN > 0 || it < 2); it++) {
     if (it % 2 === 0) for (let r = 1; r < layers.length; r++) sortBy(layers[r]!, "prev");
     else for (let r = layers.length - 2; r >= 0; r--) sortBy(layers[r]!, "next");
     const n = crossings(layers);
-    if (n < bestN) {
+    if (n < bestN || (it < 2 && n <= bestN)) {
       bestN = n;
       best = layers.map((l) => [...l]);
     }
@@ -607,7 +614,24 @@ function arrange(ctx: Ctx, region: Region): Arranged {
     b.prev.push(p);
     dummies.set(e.t.id, chain);
   }
-  orderAndLanes(layers);
+  // where on a composite neighbour a line ends, across the flow, from -0.5 to 0.5 (its inner state's centre)
+  const fracs = new Map<string, number[]>();
+  for (const e of edges)
+    for (const [mine, other, inner] of [
+      [e.from, e.to, e.t.to],
+      [e.to, e.from, e.t.from],
+    ] as const) {
+      if (other === inner) continue;
+      const ob = vertexBox(index, other),
+        ib = vertexBox(index, inner);
+      const f = (ax.c(ib) + ax.across(ib) / 2 - ax.c(ob)) / Math.max(1, ax.across(ob)) - 0.5;
+      const k = `${mine} ${other}`;
+      fracs.set(k, [...(fracs.get(k) ?? []), f]);
+    }
+  orderAndLanes(layers, (x, y) => {
+    const fs = fracs.get(`${x.id} ${y.id}`);
+    return fs ? (0.9 * fs.reduce((a, b) => a + b, 0)) / fs.length : 0;
+  });
 
   // columns along the flow and rows across it: one row, or (three ranks or more after an initial state) folded into
   // two, out along the first row and back along the second, which starts under the first row's last rank: a cycle as
@@ -908,7 +932,7 @@ function arrange(ctx: Ctx, region: Region): Arranged {
     else if (kind === "branch") branches.set(e.to, [...(branches.get(e.to) ?? []), e.from]);
   }
   const keyOf = (r: number, ln: number): string => laneKey(rowOfRank(r), ln);
-  compactAcross(index, ax, layers, edges, size, pos, laneAt, laneThick, keyOf, planned, branches);
+  placeAcross(index, ax, layers, edges, size, pos, laneAt, laneThick, keyOf, planned, branches);
   // what the compaction freed at the edges is given back: the region keeps only the room its vertices take
   const acrossOf = (id: Id): number => (ax.dir === "right" ? pos.get(id)!.y : pos.get(id)!.x);
   const lo = Math.min(...verts.map((v) => acrossOf(v.id)));
@@ -946,12 +970,14 @@ function arrangeSheet(ctx: Ctx, region: Region): void {
 /**
  * Lanes are as thick as their thickest vertex in any rank, so a large composite state on the main line pushes the
  * vertices beside it, in every other rank, as far out as its own edge: a side trip next to a short line ends up far
- * from it. Within each rank (in rank order), every vertex off the main lane moves back towards the centre of the
- * vertices it is connected to (their states inside a composite where a transition ends there), as far as the vertex
- * before it in the rank allows with the gap its lanes were given (room for labels kept). It never moves outward, and
- * the lines of long transitions passing the rank (dummies) stay where they are, as obstacles.
+ * from it, and an outcome of a composite far from the state inside it that its line leaves. Within each rank (in rank
+ * order), the vertices off the main line are placed where their lines attach: as near as their order and the gaps
+ * their lanes were given (room for labels) allow to the centre of what they are connected to, a state inside a
+ * composite where the transition ends there, so the line runs straight. They stay within the row; the main line's
+ * vertex, the ends of runs around the lanes and the lines of long transitions passing the rank (dummies) stay put,
+ * and a branch's target stays beyond its source.
  */
-function compactAcross(
+function placeAcross(
   index: DocIndex,
   ax: Axes,
   layers: readonly Node[][],
@@ -980,10 +1006,6 @@ function compactAcross(
   };
   for (let r = 0; r < layers.length; r++) {
     const layer = [...layers[r]!].sort((p, q) => p.lane - q.lane);
-    // the main line's vertex, else the one nearest to its lane
-    let anchor = layer.findIndex((x) => x.main);
-    if (anchor < 0)
-      anchor = layer.reduce((best, x, i) => (Math.abs(x.lane) < Math.abs(layer[best]!.lane) ? i : best), 0);
     if (layer.length === 0) continue;
     // the lane grid of the rank's row: each lane's start and end, and the gaps between them
     const row = keyOf(r, 0).split(" ")[0]!;
@@ -1013,27 +1035,63 @@ function compactAcross(
       }
       return cs.length ? median(cs) : undefined;
     };
-    for (let i = anchor + 1; i < layer.length; i++) {
-      const x = layer[i]!;
-      if (!x.vertex || fixed.has(x.id)) continue;
-      const prev = layer[i - 1]!;
-      let least = hi(prev) + Math.max(gapAfter(prev.lane), gapBefore(x.lane));
-      for (const src of branches.get(x.id) ?? [])
-        least = Math.max(least, across(pos.get(src)!) + thick(src) + LAYOUT_ACROSS_GAP / 2);
-      const w = wanted(x);
-      const goal = w === undefined ? least : Math.max(least, w - thick(x.id) / 2);
-      if (goal < lo(x)) setAcross(x.id, up(goal));
-    }
-    for (let i = anchor - 1; i >= 0; i--) {
-      const x = layer[i]!;
-      if (!x.vertex || fixed.has(x.id)) continue;
-      const next = layer[i + 1]!;
-      let most = lo(next) - Math.max(gapBefore(next.lane), gapAfter(x.lane)) - thick(x.id);
-      for (const src of branches.get(x.id) ?? [])
-        most = Math.min(most, across(pos.get(src)!) - LAYOUT_ACROSS_GAP / 2 - thick(x.id));
-      const w = wanted(x);
-      const goal = w === undefined ? most : Math.min(most, w - thick(x.id) / 2);
-      if (goal > lo(x)) setAcross(x.id, Math.floor(goal / GRID) * GRID);
+    const gap = (a: Node, b: Node): number => Math.max(gapAfter(a.lane), gapBefore(b.lane));
+    const rowStart = start(grid[0]!),
+      rowEnd = end(grid[grid.length - 1]!);
+    // the main line's vertex, the lines passing the rank and the ends of runs stay; the vertices between them are
+    // placed as near to their targets as their order and gaps allow (a least-squares fit, monotone after shifting
+    // each by the room the ones before it take)
+    const isFixed = (x: Node): boolean => !x.vertex || x.main || fixed.has(x.id);
+    let i = 0;
+    while (i < layer.length) {
+      if (isFixed(layer[i]!)) {
+        i++;
+        continue;
+      }
+      let j = i;
+      while (j < layer.length && !isFixed(layer[j]!)) j++;
+      const run = layer.slice(i, j);
+      const left = layer[i - 1],
+        right = layer[j];
+      const low = left ? hi(left) + gap(left, run[0]!) : rowStart;
+      const high = right ? lo(right) - gap(run[run.length - 1]!, right) : rowEnd;
+      const w = run.map((x) => thick(x.id));
+      const c: number[] = [0];
+      for (let k = 1; k < run.length; k++) c.push(c[k - 1]! + w[k - 1]! + gap(run[k - 1]!, run[k]!));
+      const need = c[run.length - 1]! + w[run.length - 1]!;
+      if (need <= high - low) {
+        const target = run.map((x, k) => {
+          const t = wanted(x);
+          return (t === undefined ? lo(x) : t - w[k]! / 2) - c[k]!;
+        });
+        const q = isotonic(
+          target,
+          run.map(() => 1),
+        );
+        // the room, and a branch's target beyond its source
+        const qMin = run.map((x, k) => {
+          let m = low;
+          for (const src of branches.get(x.id) ?? [])
+            if (across(pos.get(src)!) < lo(x))
+              m = Math.max(m, across(pos.get(src)!) + thick(src) + LAYOUT_ACROSS_GAP / 2);
+          return m - c[k]!;
+        });
+        const qMax = run.map((x, k) => {
+          let m = high - w[k]!;
+          for (const src of branches.get(x.id) ?? [])
+            if (across(pos.get(src)!) > lo(x)) m = Math.min(m, across(pos.get(src)!) - LAYOUT_ACROSS_GAP / 2 - w[k]!);
+          return m - c[k]!;
+        });
+        for (let k = 0; k < run.length; k++) q[k] = Math.min(Math.max(q[k]!, qMin[k]!), qMax[k]!);
+        for (let k = 1; k < run.length; k++) q[k] = Math.max(q[k]!, q[k - 1]!);
+        let at = -Infinity;
+        run.forEach((x, k) => {
+          const p = Math.max(snap(q[k]! + c[k]!), at);
+          setAcross(x.id, up(p));
+          at = up(p) + w[k]! + (k + 1 < run.length ? gap(x, run[k + 1]!) : 0);
+        });
+      }
+      i = j;
     }
   }
 }
@@ -1786,6 +1844,146 @@ function fitSearch(
   return fits.length ? fits.map((c) => c.modes) : [closest.modes];
 }
 
+/**
+ * How good a drawing is, lower is better: readability findings far above everything else, then the lines that step
+ * sideways, crossings and corners, then the length of the lines. What a person does by hand after the layout, measured
+ * (jota.ufsm's touch-up: 39 -> 45 straight lines of 52, jogs 6 -> 3, corners 23 -> 11, a quarter less line).
+ */
+function drawingScore(index: DocIndex, sheet: Region): number {
+  const findings = checkReadability(index).reduce((s, d) => s + (FINDING_WEIGHT[d.code] ?? 1), 0);
+  const m = drawingMetrics(index, sheet);
+  return 1000 * findings + 40 * m.jogs + 60 * m.crossings + 10 * m.bends + m.length / 100;
+}
+
+/**
+ * Lines that still step sideways after the layout (a Z between facing sides, ends not level) are made straight the way
+ * one does it by hand: move the vertex at one end level with the other (the target first, then the source; a vertex
+ * moves with its contents and stays in its region band), or stretch the target (a state without regions) until the
+ * other end's height lies on its side, where a lone end lines up by itself. A change is kept only when the drawing
+ * scores better ({@link drawingScore}): no new findings, fewer jogs, corners or crossings.
+ */
+function straighten(doc: UfsmDocument, region: Region, inside: Set<Id>): void {
+  const first = indexV1(doc);
+  const own = sheetOfRegion(first, region);
+  const budget = { left: STRAIGHTEN_TRIES };
+  for (const sheet of [own, ...sheetsInside(first, region)]) straightenSheet(doc, sheet, inside, budget);
+}
+
+/** Most drawings one straightening measures, all sheets together (each is an index and a check: big models stay fast). */
+const STRAIGHTEN_TRIES = 80;
+
+function straightenSheet(doc: UfsmDocument, sheet: Region, inside: Set<Id>, budget: { left: number }): void {
+  let index = indexV1(doc);
+  let best = drawingScore(index, sheet);
+  const snapshot = (): string => JSON.stringify(doc.diagram);
+  const restore = (saved: string): void => {
+    doc.diagram = JSON.parse(saved) as typeof doc.diagram;
+  };
+  for (let round = 0; round < 2; round++) {
+    let changed = false;
+    index = indexV1(doc);
+    const jogs: { t: Transition; p: Point; q: Point; horizontal: boolean }[] = [];
+    for (const t of doc.machine.transitions) {
+      if (!inside.has(t.from) || !inside.has(t.to) || t.from === t.to) continue;
+      if (sheetOfVertex(index, t.from) !== sheet || sheetOfVertex(index, t.to) !== sheet) continue;
+      const pts = edgeGeometry(index, t.id)?.points;
+      if (!pts || pts.length !== 4) continue;
+      const [p0, p1, p2, p3] = pts as [Point, Point, Point, Point];
+      const horizontal = p0.y === p1.y && p2.y === p3.y && p1.x === p2.x;
+      const vertical = p0.x === p1.x && p2.x === p3.x && p1.y === p2.y;
+      if (horizontal || vertical) jogs.push({ t, p: p0, q: p3, horizontal });
+    }
+    // the smallest steps first: they are the ones a small move fixes
+    jogs.sort(
+      (a, b) =>
+        (a.horizontal ? Math.abs(a.q.y - a.p.y) : Math.abs(a.q.x - a.p.x)) -
+        (b.horizontal ? Math.abs(b.q.y - b.p.y) : Math.abs(b.q.x - b.p.x)),
+    );
+    for (const { t, p, q, horizontal } of jogs) {
+      const d = horizontal ? p.y - q.y : p.x - q.x;
+      const tries: (() => void)[] = [
+        () => void moveVertices(doc, [t.to], horizontal ? 0 : d, horizontal ? d : 0),
+        () => void moveVertices(doc, [t.from], horizontal ? 0 : -d, horizontal ? -d : 0),
+        () => stretch(doc, t.to, p, horizontal),
+        () => stretch(doc, t.from, q, horizontal),
+      ];
+      // where the ends' siblings lie across the line now (boxes are read from the live document: keep numbers)
+      const before = indexV1(doc);
+      const spans = new Map<Id, [number, number]>();
+      for (const v of [t.from, t.to])
+        for (const u of before.vertices.get(v)?.region.states ?? []) {
+          const b = vertexBox(before, u.id);
+          spans.set(u.id, horizontal ? [b.y, b.y + b.h] : [b.x, b.x + b.w]);
+        }
+      for (const attempt of tries) {
+        if (budget.left-- <= 0) return;
+        const saved = snapshot();
+        attempt();
+        const ix = indexV1(doc);
+        // a vertex keeps its place beside its siblings across the line: one below a row stays below it
+        if (![t.from, t.to].every((v) => keepsSides(spans, ix, v, horizontal))) {
+          restore(saved);
+          continue;
+        }
+        const score = drawingScore(ix, sheet);
+        if (score < best - 1e-6) {
+          best = score;
+          changed = true;
+          break;
+        }
+        restore(saved);
+      }
+    }
+    if (!changed) break;
+  }
+}
+
+/**
+ * Whether vertex `id` lies on the same side of each of its siblings across a line (`horizontal`: vertically) in `after`
+ * as it did (`before`: their spans, kept as numbers): wholly before it, wholly after it, or overlapping it.
+ */
+function keepsSides(before: ReadonlyMap<Id, [number, number]>, after: DocIndex, id: Id, horizontal: boolean): boolean {
+  const info = after.vertices.get(id);
+  const was = before.get(id);
+  if (!info || !was) return true;
+  const span = (v: Id): [number, number] => {
+    const b = vertexBox(after, v);
+    return horizontal ? [b.y, b.y + b.h] : [b.x, b.x + b.w];
+  };
+  const side = (a: [number, number], b: [number, number]): number => (a[1] <= b[0] ? -1 : a[0] >= b[1] ? 1 : 0);
+  return info.region.states.every((u) => {
+    const other = before.get(u.id);
+    return u.id === id || !other || side(was, other) === side(span(id), span(u.id));
+  });
+}
+
+/** A state stretched to catch a line grows to twice its size at most, or by this much (a person stretches a little). */
+const STRETCH_MAX = 120;
+
+/** Stretch state `id` (one without regions) across the flow until point `p`'s height (or x) lies on its facing side. */
+function stretch(doc: UfsmDocument, id: Id, p: Point, horizontal: boolean): void {
+  const index = indexV1(doc);
+  const v = index.vertices.get(id)?.vertex;
+  if (v?.kind !== "state" || v.regions?.length) return;
+  const b = vertexBox(index, id);
+  const lim = limitsOf(index, id);
+  const l = layoutEntry(doc, index, id);
+  const margin = 2 * GRID;
+  if (horizontal) {
+    const top = Math.min(b.y, snap(p.y - margin)),
+      bottom = Math.max(b.y + b.h, snap(p.y + margin));
+    if (top < lim.y0 || bottom > lim.y1 || bottom - top > Math.max(2 * b.h, b.h + STRETCH_MAX)) return;
+    l.y += top - b.y;
+    l.h = bottom - top;
+  } else {
+    const left = Math.min(b.x, snap(p.x - margin)),
+      right = Math.max(b.x + b.w, snap(p.x + margin));
+    if (left < lim.x0 || right > lim.x1 || right - left > Math.max(2 * b.w, b.w + STRETCH_MAX)) return;
+    l.x += left - b.x;
+    l.w = right - left;
+  }
+}
+
 /** How much a readability finding counts when the layout chooses between drawings: a line through a state most. */
 const FINDING_WEIGHT: Readonly<Record<string, number>> = {
   "line-through-state": 4,
@@ -1868,7 +2066,7 @@ export function layoutRegion(doc: UfsmDocument, regionId: Id, opts: LayoutOption
     }
     pick.forEach((m, id) => modes.set(id, m));
   }
-  runLayout(doc, regionId, { dir, recursive, modes, skipOffPage: false, repair: true });
+  runLayout(doc, regionId, { dir, recursive, modes, skipOffPage: false, repair: true, polish: true });
   const after = indexV1(doc);
   return {
     sheets: drawn.map((s) => sheetFitReport(after, after.regions.get(s.id)!.region)),
@@ -1885,6 +2083,8 @@ function runLayout(
     modes: ReadonlyMap<Id, RegionMode>;
     skipOffPage: boolean;
     repair: boolean;
+    /** Straighten what still steps sideways (the final layout only: it measures every try). */
+    polish?: boolean;
   },
 ): void {
   const before = indexV1(doc);
@@ -1919,6 +2119,7 @@ function runLayout(
   }
   backLabels(ctx);
   stackLoops(doc, inside);
+  if (o.polish) straighten(doc, region, inside);
   if (bandBox) {
     const index = indexV1(doc);
     const boxes = region.states.map((v) => vertexBox(index, v.id));

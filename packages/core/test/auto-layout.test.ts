@@ -11,6 +11,7 @@ import { checkSemantics, checkV1, indexV1, loadModel, serializeV1, type UfsmDocu
 import { newDocument } from "../src/edit/create";
 import { layoutRegion, LAYOUT_MARGIN, type LayoutDirection } from "../src/edit/auto-layout";
 import { isOffPage, regionBoxes, vertexBox, type Box } from "../src/diagram/geometry";
+import { drawingMetrics } from "../src/check/readability";
 import { runSteps, type Step } from "../src/agent";
 import type { State } from "../src/format/model";
 
@@ -28,6 +29,7 @@ const READABILITY = new Set([
   "label-across-border",
   "actions-clipped",
   "actions-overlap",
+  "line-along-border",
 ]);
 const DIRECTIONS: LayoutDirection[] = ["right", "down"];
 
@@ -425,7 +427,10 @@ describe("layoutRegion", () => {
 
   it("reports the size of every sheet it drew", () => {
     const { results } = runSteps(MACHINES.chain!(), [{ command: "layout.region", params: {} }]);
-    assert.match(results[0]!.text, /\nsheet 1 \(m\): \d+x\d+ of the drawing area 1584x1090 \(A4\), fits$/);
+    assert.match(
+      results[0]!.text,
+      /\nsheet 1 \(m\): \d+x\d+ of the drawing area 1584x1090 \(A4\), fits; 4 lines, 4 straight, 0 jogs, 0 bends, 0 crossings$/,
+    );
   });
 
   it("puts an error state entered from a composite below it, not at the end of the row", () => {
@@ -454,6 +459,37 @@ describe("layoutRegion", () => {
     const gap = box(doc, "Amber").x - (box(doc, "Green").x + box(doc, "Green").w);
     assert.ok(gap < 250, `gap ${gap}`);
     assert.deepEqual(readability(doc), []);
+  });
+
+  it("jota: the layout measured against a person's drawing of the same machine (benchmark)", () => {
+    // tests/models/jota.ufsm is drawn by hand: laid out by layout.region, then touched up by a person (states aligned
+    // and stretched so lines run straight, outcomes under the state their line leaves, out-and-back pairs as parallel
+    // lines). The engine lays the same machine out again; its numbers may only get better. The person's are the target.
+    const person = model("tests/models/jota.ufsm");
+    const target = drawingMetrics(indexV1(person));
+    assert.deepEqual(
+      {
+        straight: target.straight,
+        jogs: target.jogs,
+        crossings: target.crossings,
+        findings: readability(person).length,
+      },
+      { straight: 45, jogs: 3, crossings: 0, findings: 0 },
+      "the person's drawing",
+    );
+    const doc = model("tests/models/jota.ufsm");
+    const machine = JSON.stringify(doc.machine);
+    const result = layoutRegion(doc, doc.machine.root.id, { recursive: true });
+    assert.equal(JSON.stringify(doc.machine), machine);
+    assert.ok(result.sheets.every((s) => s.fits));
+    assertTidy(doc);
+    const m = drawingMetrics(indexV1(doc));
+    // the engine's numbers on 2026-11-30 (a ratchet: lower them when the layout gets better, never raise them)
+    const now = { straight: m.straight, jogs: m.jogs, crossings: m.crossings, findings: readability(doc).length };
+    assert.ok(now.straight >= 40, JSON.stringify(now));
+    assert.ok(now.jogs <= 5, JSON.stringify(now));
+    assert.ok(now.crossings <= 3, JSON.stringify(now));
+    assert.ok(now.findings <= 6, JSON.stringify(now));
   });
 
   for (const file of ["examples/dimmer.ufsm", "examples/dhcpclient.ufsm", "tests/models/test_history.ufsm"])

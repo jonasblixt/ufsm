@@ -26,6 +26,7 @@ import {
 import { ancestors, commonRegion, indexV1, type DocIndex } from "../model/doc-index";
 import { transitionLabelBox } from "../diagram/label-layout";
 import { transitionLabel } from "../model/labels";
+import { drawingMetrics } from "../check/readability";
 import { edgeGeometry, routeInfo, vertexBox, type Box } from "../diagram/geometry";
 import { sideLength } from "../diagram/route";
 import {
@@ -597,6 +598,11 @@ const transitionLayout = command({
       const anchor = edgeGeometry(ix, id)!.label!;
       const text = transitionLabelBox(ix, t)!;
       setLabel(ctx.doc, id, { x: p.label.x - (text.x - anchor.x), y: p.label.y - (text.y - anchor.y) });
+      // the anchor snaps to the grid, the text sits a little below it: put the text exactly where asked
+      const placed = transitionLabelBox(indexV1(ctx.doc), t)!;
+      const stored = ctx.doc.diagram!.transitions[id]!.label!;
+      stored.x += Math.round(p.label.x - placed.x);
+      stored.y += Math.round(p.label.y - placed.y);
     }
     const state = routeText(indexV1(ctx.doc), id);
     return { id, text: `laid out ${id}: ${state || "S route, automatic"}` };
@@ -1056,10 +1062,20 @@ const layoutRegionCmd = command({
     });
     if (changes.length) lines.push(`to fit the paper: ${changes.join("; ")}`);
     const bigger = { A4: "A3", A3: "A2", A2: "A1", A1: undefined }[result.sheets[0]?.paper ?? "A4"];
+    const after = indexV1(ctx.doc);
+    // how the lines read, beside the fit: what a person improves by hand after a layout (straight lines, no jogs)
+    const drawn = (region: string): string => {
+      const r = after.regions.get(region)?.region;
+      if (!r) return "";
+      const m = drawingMetrics(after, r);
+      return m.lines
+        ? `; ${m.lines} lines, ${m.straight} straight, ${m.jogs} jogs, ${m.bends} bends, ${m.crossings} crossings`
+        : "";
+    };
     for (const s of result.sheets) {
       const size = `${s.w}x${s.h} of the drawing area ${s.area.w}x${s.area.h} (${s.paper})`;
       if (s.fits) {
-        lines.push(`sheet ${s.sheet} (${s.name}): ${size}, fits`);
+        lines.push(`sheet ${s.sheet} (${s.name}): ${size}, fits${drawn(s.region)}`);
         continue;
       }
       const what = [
@@ -1074,7 +1090,8 @@ const layoutRegionCmd = command({
       ].filter(Boolean);
       lines.push(
         `sheet ${s.sheet} (${s.name}): ${size}, does not fit${what.length ? ` (${what.join(", ")})` : ""}` +
-          (options.length ? `; ${options.join(", or ")}, then layout.region again` : ""),
+          (options.length ? `; ${options.join(", or ")}, then layout.region again` : "") +
+          drawn(s.region),
       );
     }
     return { id, text: lines.join("\n") };

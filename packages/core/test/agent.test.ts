@@ -838,7 +838,7 @@ describe("agent placement and replies (review 2026-11-29)", () => {
       commands: [{ command: "transition.layout", params: { transition: id, label: { x: 300, y: 100 } } }],
     });
     const box = transitionLabelBox(indexV1(host.m!.doc), host.m!.doc.machine.transitions[0]!)!;
-    assert.ok(Math.abs(box.x - 300) <= 5 && Math.abs(box.y - 100) <= 5, JSON.stringify(box));
+    assert.deepEqual([box.x, box.y], [300, 100]);
   });
 
   it("many new readability warnings are one line; errors and other warnings stay listed", async () => {
