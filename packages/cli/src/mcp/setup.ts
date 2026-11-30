@@ -63,7 +63,9 @@ export interface ServerCommand {
 export function serverCommand(opts: { headless?: boolean; execPath?: string } = {}): ServerCommand {
   const execPath = opts.execPath ?? process.execPath;
   const extra = opts.headless ? ["--headless"] : [];
-  const runtime = basename(execPath, extname(execPath)).toLowerCase();
+  // a Windows path names its runtime after its last backslash, whatever the platform setup runs on
+  const file = execPath.split(/[\\/]/).pop() ?? execPath;
+  const runtime = basename(file, extname(file)).toLowerCase();
   if (runtime === "bun" || runtime === "deno")
     throw new Error(
       `cannot register a server that runs on ${runtime}: run setup with Node (npm run ufsm -- mcp setup) or from the ufsm binary`,
