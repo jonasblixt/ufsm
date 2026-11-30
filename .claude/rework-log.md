@@ -802,3 +802,14 @@ Measured over the 21 valid legacy models (864 KB):
   (paper-aware layout with folding, exceptions below, reset of pinned ends, quieter replies, three more rules).
   Integrated: labels fit their composite (roomForLabel), new codes in the reply summary and layout tests, Tidy Up
   reports misfits, guides updated. All green: core 767, editor 121, cli 40, Rust 4, browser 487, clippy clean.
+- 2026-11-30 A4d, from drawing poetato's jota.ufsm through the MCP (fw/poetato/lib/jota): measured layout.region on all
+  42 repo models plus jota and door before and after: readability findings 161 -> 145 (jota 22 -> 7 and fits A2 where
+  it did not; test_model1 2 -> 0, test_completion 2 -> 0, test_join_agreement 6 -> 5, test_fork_join3 3 -> 1 but no
+  longer fits A4; canvas 114 -> 116; the rest equal). Compaction broke a planned branch at first (test_priority 0 -> 5):
+  a branch's target now stays beyond its source across the flow, and a run's ends stay in their lanes. New rule
+  line-along-border measured on the stored drawings: 8 hits, 7 of them slanting v0 lines near a corner (now ignored:
+  only parallel segments count), 1 real in editor.ufsm (Zoom -> Tools ran 4 inside Tools' bottom border: moved 20
+  down). Tests: route.test (nested routes leave inward), v1.test (the U test is now a route inside its composite),
+  agent.test (transition.layout from/to/jog/label), boundaries (edit/auto-layout.ts may use check/readability).
+  Found while doing it: the MCP server process keeps the code it started with, so a pull while it runs is invisible
+  to the agent until the client reconnects.

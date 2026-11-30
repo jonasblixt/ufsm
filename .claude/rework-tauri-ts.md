@@ -420,6 +420,21 @@ Goal (Jonas): an experience like SolidCraft's MCP, and diagrams that agents draw
       out automatically is still worse than by hand (12 warnings); notes and frames do not move with the layout;
       `line-over-label` ignores a line straight across one text line (two real cases in editor.ufsm: Jonas to decide
       whether to report them and move those labels); the hand-made test models could be tidied
+- [x] A4d (2026-11-30, driven by poetato's jota.ufsm, a 26-state machine with 7 regions, 3 levels deep): the fit search
+      scores what it changes (turning a region costs little, folding more, both by size) in a beam search, and of the
+      cheapest drawings that fit keeps the one with the fewest readability findings (weighted); a transition from a
+      composite into its own contents is routed inside it (the composite's side nearest the inner vertex whose gap is
+      clear, its end turned inward, level with the inner end); a side trip (A -> B -> C beside A -> C) stays off the
+      main line; vertices off the main lane move back towards what they connect to (lanes were as thick as their
+      thickest vertex in any rank), and the region shrinks to what they take; the route repair counts a line along a
+      composite's border or name as bad; rule `line-along-border`; `transition.layout` takes `from`/`to` sides,
+      `jog` and `label` (an agent could not draw a line by hand before); the style guide says how
+- [ ] A4d follow-ups: the fit search is slow on big sheets (jota 5 s, canvas 2 s): each candidate it scores is a full
+      layout with repair, and the best drawing of jota on A2 (one row per region) still falls outside the 8 kept; the
+      router knows no composite borders as obstacles, so a line out of a nested state to a neighbour of its composite
+      still runs in the margin when its best way is around (jota needed six lines pinned by hand); sibling columns of
+      the input regions are not lined up across regions (sheet 1 of jota); `canvas.ufsm` got 2 findings worse, and
+      `test_fork_join3.ufsm` no longer fits A4 (was it fitting by folding?)
 - [x] A5 (2026-11-30, with subagents): `ufsm mcp setup` / `remove` (Claude Code, Claude Desktop, Cursor, VS Code; only
       the `ufsm` entry changes, byte-exact elsewhere via a position-keeping JSON(C) reader, `.ufsm-setup.bak` never overwritten, atomic, refuses a file
       that changed meanwhile); "Agent" marker in the status bar (shell counts clients, event `agent-clients`), the count

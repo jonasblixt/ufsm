@@ -26,7 +26,11 @@ new state is 160×80 and grows for a long name or for its entry and exit lines. 
 
 6. **Use hierarchy to remove transitions.** When several states react to the same event in the same way (a power-off,
    a reset, an error), put them in a composite state and draw that transition once, from the composite. Fewer lines
-   say more.
+   say more. The same goes for the other end: a transition into a composite state enters its region through the
+   region's initial or history state, so target the composite, not that pseudo state. Several lines into one history
+   state crowd it; to the composite they spread along its border and read as "back into it". A transition from the
+   composite to itself re-enters it the same way (it exits first, so history is recorded). Target a state inside only
+   when the entry must skip the default, such as a fresh start that must not resume through history.
 7. **Keep a region small.** Up to about seven states per region reads well. A bigger region or deeper nesting goes on
    its own sheet: `region.set {"region": "...", "own_sheet": true}`. Its state then shows a marker and the contents get a
    sheet of their own.
@@ -85,20 +89,22 @@ Before `layout.region` most of these come from the provisional placement; read t
 | `lines-overlap`: two lines drawn on top of each other for a stretch, so a reader cannot tell which goes where | Give them different ends: move one of the states, or reset a line whose ends are pinned (rule 14). Two lines between the same states run as parallel straight lines when the facing sides overlap enough. |
 | `line-over-label`: a line running through another transition's label | Move a state so the line takes another way, or the label's transition so its label moves with it; a label placed by hand goes back next to its own line with `transition.layout {"transition": "...", "reset_label": true}`. |
 | `label-across-border`: a label drawn across the border of a state around its transition, half inside and half outside | Make room for the label on one side: move the inner state away from the border, or lay the composite out again (`layout.region`); else shorten the label. |
+| `line-along-border`: a line running along a state's border, or through a composite's name, for a stretch | Pin the line's ends so it crosses the border instead (`transition.layout` with `from`/`to` sides, see "Fixing a layout"), or move the state; a line out of a composite to a state beside it leaves the side facing that state. |
 | `states-too-close`: two states less than 20 apart, or over each other | Move one of them (`vertex.move`); leave 100 along the flow. A composite that grew over a neighbour is fixed by `layout.region`. |
 | `actions-clipped`: a state too small for its action lines | `state.fit {"state": "..."}`, or `layout.region`. |
 
 The check does not see everything. Look on the screenshot for lines crossing each other (not reported: often
-unavoidable), a line cutting straight across one line of a label's text, a line running through a composite's name,
-and a line that loops around its own source or target.
+unavoidable), a line cutting straight across one line of a label's text, and a line that loops around its own source or
+target.
 
 ## Fixing a layout
 
 `layout.region` (the root by default, inner regions too) puts each region's states in columns along the flow from
 the initial state, sizes states and composites, leaves room for every label (wrapping long ones) and routes the
-lines; transitions back to an earlier state run in lanes beside the row. It also fits the paper: a long cycle is
-folded into two rows (out along one, back along the other), a region may be turned top to bottom, and an error state
-entered from a composite or from several states on the same event goes below the main line, not at its end.
+lines; transitions back to an earlier state run in lanes beside the row. A side trip (`A -> B -> C` beside `A -> C`)
+goes beside the line. It also fits the paper: regions are turned top to bottom or folded into two rows (out along one,
+back along the other), choosing among the drawings that fit the one with the fewest readability findings; an error
+state entered from a composite or from several states on the same event goes below the main line, not at its end.
 
 Its reply says, per sheet, how big the drawing is against the paper's drawing area and whether it fits. When a sheet
 still does not fit, the reply names what would: put the widest composite on its own sheet
@@ -110,6 +116,12 @@ moving a state, `vertex.move`'s reply names the lines that kept pinned ends: `tr
 "reset": true}` makes such a line automatic again. Positions are absolute on each sheet (`inspect_machine` gives
 every box as `[x,y wxh]` and shows pinned ends); compute moves from those. Running `layout.region` again replaces
 every position in the region, so make it the last automatic step before the hand fixes.
+
+To draw one line by hand, pin its ends and place its movable segment: `transition.layout {"transition": "t9", "from":
+{"side": "bottom"}, "to": {"side": "bottom", "offset": 40}, "jog": 1240}` leaves the source's bottom (at its middle),
+enters the target's bottom 40 from its left end, and runs the segment between them at y 1240 (an x for a vertical
+segment). Use it for a line out of a nested state that would otherwise run along its composite's border: take it out
+below the composite, along the gap, and up into its target. A straight line or an L has no movable segment.
 
 ## Looking at it
 

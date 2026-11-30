@@ -19,7 +19,8 @@ import {
   type UfsmDocument,
 } from "../src";
 import { newDocument } from "../src/edit/create";
-import { regionBoxes, vertexBox, type Box } from "../src/diagram/geometry";
+import { edgeGeometry, regionBoxes, vertexBox, type Box } from "../src/diagram/geometry";
+import { transitionLabelBox } from "../src/diagram/label-layout";
 import { setEdgeEnd } from "../src/edit/layout";
 import {
   AGENT_COMMANDS,
@@ -781,6 +782,63 @@ describe("agent placement and replies (review 2026-11-29)", () => {
       }),
     );
     assert.match(free, /0: laid out t\d+: free route\n1: laid out t\d+: S route, automatic/);
+  });
+
+  it("transition.layout pins ends to sides and places the jog: a line drawn by hand", async () => {
+    const host = new MemoryHost();
+    host.newMachine("m");
+    await callTool(host, "batch", {
+      commands: [
+        { command: "state.add", params: { name: "A", at: { x: 40, y: 40 } } },
+        { command: "state.add", params: { name: "B", at: { x: 400, y: 240 } } },
+        { command: "transition.add", params: { from: "A", to: "B", on: "eGo" } },
+      ],
+    });
+    const id = host.m!.doc.machine.transitions[0]!.id;
+    // out of A's bottom (middle), into B's left side 20 from its top: an L, which has no movable segment
+    const l = t(
+      await callTool(host, "batch", {
+        commands: [
+          {
+            command: "transition.layout",
+            params: { transition: id, from: { side: "bottom" }, to: { side: "left", offset: 20 } },
+          },
+        ],
+      }),
+    );
+    assert.match(l, new RegExp(`laid out ${id}: pinned: from bottom 80, to left 20`));
+    assert.deepEqual(host.m!.doc.diagram!.transitions[id], {
+      route: "s",
+      from: { side: "bottom", offset: 80 },
+      to: { side: "left", offset: 20 },
+    });
+    const noJog = t(
+      await callTool(host, "batch", {
+        commands: [{ command: "transition.layout", params: { transition: id, jog: 200 } }],
+      }),
+    );
+    assert.match(noJog, /no movable segment now/);
+    // into B's top instead: an S with a horizontal movable segment, placed at y 200
+    await callTool(host, "batch", {
+      commands: [{ command: "transition.layout", params: { transition: id, to: { side: "top" }, jog: 200 } }],
+    });
+    const g = edgeGeometry(indexV1(host.m!.doc), id)!;
+    assert.ok(
+      g.points.some((p, i) => i > 0 && p.y === 200 && g.points[i - 1]!.y === 200),
+      JSON.stringify(g.points),
+    );
+    const beyond = t(
+      await callTool(host, "batch", {
+        commands: [{ command: "transition.layout", params: { transition: id, from: { side: "left", offset: 500 } } }],
+      }),
+    );
+    assert.match(beyond, /offset 500 is beyond the left side, which is 80 long/);
+    // the label at an absolute place, and it follows its line after that
+    await callTool(host, "batch", {
+      commands: [{ command: "transition.layout", params: { transition: id, label: { x: 300, y: 100 } } }],
+    });
+    const box = transitionLabelBox(indexV1(host.m!.doc), host.m!.doc.machine.transitions[0]!)!;
+    assert.ok(Math.abs(box.x - 300) <= 5 && Math.abs(box.y - 100) <= 5, JSON.stringify(box));
   });
 
   it("many new readability warnings are one line; errors and other warnings stay listed", async () => {

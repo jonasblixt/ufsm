@@ -25,7 +25,9 @@ import {
 } from "../format/model";
 import { ancestors, commonRegion, indexV1, type DocIndex } from "../model/doc-index";
 import { transitionLabelBox } from "../diagram/label-layout";
-import { vertexBox, type Box } from "../diagram/geometry";
+import { transitionLabel } from "../model/labels";
+import { edgeGeometry, routeInfo, vertexBox, type Box } from "../diagram/geometry";
+import { sideLength } from "../diagram/route";
 import {
   BAR_THICKNESS,
   NEW_BAR_LENGTH,
@@ -44,6 +46,8 @@ import {
   resetLabel,
   resetRoute,
   resizeVertex,
+  setJog,
+  setLabel,
   setOffPage,
   toFreeRoute,
   toSRoute,
@@ -502,10 +506,27 @@ const transitionSet = command({
   },
 });
 
+const EndSpec = (which: string) =>
+  opt(
+    Type.Object(
+      {
+        side: Type.Enum(["left", "right", "top", "bottom"]),
+        offset: opt(
+          Type.Number({
+            minimum: 0,
+            maximum: SIZE_MAX,
+            description: "along the side from its top or left end (default: the middle)",
+          }),
+        ),
+      },
+      { ...closed, description: `pin the ${which} end of an S route to a side of its vertex` },
+    ),
+  );
+
 const transitionLayout = command({
   id: "transition.layout",
   label: "Transition route and label",
-  doc: "Make a transition fully automatic again (reset: an S route with automatic ends, a centred jog and the default label: use it after moving a state when its routes kept pinned ends, as layout.region pins them), or turn it into an S route (route: s converts a free route; it leaves an S route's pinned ends alone) or a free route, or put only its label or jog back where they are placed automatically.",
+  doc: "Make a transition fully automatic again (reset: an S route with automatic ends, a centred jog and the default label: use it after moving a state when its routes kept pinned ends, as layout.region pins them), or turn it into an S route (route: s converts a free route; it leaves an S route's pinned ends alone) or a free route, or put only its label or jog back where they are placed automatically. To draw a line by hand: pin its ends to sides (from, to: {side, offset}), and place its movable segment (jog: the absolute x of a vertical segment or y of a horizontal one, as inspect_machine gives coordinates) and its label (label: absolute top-left), e.g. so a line leaves a composite state below it rather than running along its border.",
   params: Type.Object(
     {
       transition: Ref("transition id"),
@@ -513,6 +534,21 @@ const transitionLayout = command({
       route: opt(Type.Enum(["s", "free"])),
       reset_label: opt(Type.Boolean()),
       reset_jog: opt(Type.Boolean()),
+      from: EndSpec("source"),
+      to: EndSpec("target"),
+      jog: opt(
+        Type.Number({
+          minimum: -COORD_MAX,
+          maximum: COORD_MAX,
+          description: "absolute position of the movable segment (x of a vertical one, y of a horizontal one)",
+        }),
+      ),
+      label: opt(
+        Type.Object(
+          { x: Coord(), y: Coord() },
+          { ...closed, description: "absolute top-left of the label's text; it keeps following its line afterwards" },
+        ),
+      ),
     },
     closed,
   ),
@@ -522,11 +558,46 @@ const transitionLayout = command({
       throw new AgentError(`${id} is an internal transition: it is drawn in its state's action block and has no route`);
     if (p.reset && p.route === "free")
       throw new AgentError("reset makes an S route: give reset or route free, not both");
+    const pinning = p.from !== undefined || p.to !== undefined || p.jog !== undefined;
+    if (pinning && p.route === "free") throw new AgentError("from, to and jog shape an S route: leave out route free");
+    if (p.reset_jog && p.jog !== undefined) throw new AgentError("give jog or reset_jog, not both");
     if (p.reset) resetRoute(ctx.doc, id);
-    if (p.route === "s") toSRoute(ctx.doc, id);
+    if (p.route === "s" || (pinning && ctx.doc.diagram?.transitions[id]?.route !== "s")) toSRoute(ctx.doc, id);
     if (p.route === "free") toFreeRoute(ctx.doc, id);
+    const index = indexV1(ctx.doc);
+    const t = index.transitions.get(id)!;
+    const e = ctx.doc.diagram!.transitions[id]!;
+    for (const which of ["from", "to"] as const) {
+      const spec = p[which];
+      if (!spec || e.route !== "s") continue;
+      const box = vertexBox(index, t[which]);
+      const len = sideLength(box, spec.side);
+      const offset = Math.round(spec.offset ?? len / 2);
+      if (offset > len)
+        throw new AgentError(`${which}: offset ${offset} is beyond the ${spec.side} side, which is ${len} long`);
+      e[which] = { side: spec.side, offset };
+    }
+    if (p.jog !== undefined) {
+      const info = routeInfo(indexV1(ctx.doc), id);
+      if (!info?.jog)
+        throw new AgentError(
+          `${id} has no movable segment now (a straight line or an L): pin its ends to other sides first`,
+        );
+      setJog(ctx.doc, id, p.jog);
+    }
     if (p.reset_jog) resetJog(ctx.doc, id);
+    if (p.reset_label && p.label) throw new AgentError("give label or reset_label, not both");
     if (p.reset_label) resetLabel(ctx.doc, id);
+    if (p.label) {
+      const ix = indexV1(ctx.doc);
+      if (!transitionLabel(ix, ix.transitions.get(id)!))
+        throw new AgentError(`${id} has no label to place: it has no trigger, guard or actions`);
+      // the text's top-left where asked: the stored place is the label's anchor, a little above its text
+      const t = ix.transitions.get(id)!;
+      const anchor = edgeGeometry(ix, id)!.label!;
+      const text = transitionLabelBox(ix, t)!;
+      setLabel(ctx.doc, id, { x: p.label.x - (text.x - anchor.x), y: p.label.y - (text.y - anchor.y) });
+    }
     const state = routeText(indexV1(ctx.doc), id);
     return { id, text: `laid out ${id}: ${state || "S route, automatic"}` };
   },
