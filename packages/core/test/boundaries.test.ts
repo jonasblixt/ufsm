@@ -66,6 +66,7 @@ const EXCEPTIONS: Record<string, { folders: string[]; why: string }> = {
   },
   "format/load.ts": { folders: ["v0"], why: "reading a file of either version" },
   "check/diagram.ts": { folders: ["diagram"], why: "the diagram rules measure the layout" },
+  "check/readability.ts": { folders: ["diagram"], why: "the readability rules measure the drawing" },
 };
 
 describe("import boundaries", () => {

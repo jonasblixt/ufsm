@@ -11,3 +11,4 @@ export * from "./clipboard";
 export * from "./props";
 export * from "./annotations";
 export * from "./fit";
+export * from "./auto-layout";

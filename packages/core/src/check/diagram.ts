@@ -4,7 +4,8 @@
 /**
  * Diagram design rules: layout hygiene that never affects behaviour, so only warnings. Layout for unknown or missing
  * elements, drawings that do not fit their sheet, action blocks that do not fit their state or cover its contents,
- * notes, frames and arrows that refer to what does not exist; notes marked TODO are listed as info.
+ * notes, frames and arrows that refer to what does not exist; notes marked TODO are listed as info. What makes a
+ * drawing hard to read is in readability.ts.
  */
 import { ACTION_CHAR_W, ACTION_ICON, ACTION_ICON_GAP, actionBlock } from "../diagram/action-block";
 import { HEADER_H, isOffPage, vertexBox } from "../diagram/geometry";
@@ -14,6 +15,7 @@ import { documentIds } from "../format/ids";
 import { vertexName, type DocIndex } from "../model/doc-index";
 import type { Id, UfsmDocument } from "../format/model";
 import type { Diagnostic } from "./diagnostic";
+import { checkReadability } from "./readability";
 
 /** `duplicateIds`: the semantic rules found duplicate ids, so geometry cannot be derived reliably. */
 export function checkDiagram(doc: UfsmDocument, index: DocIndex, duplicateIds: boolean): Diagnostic[] {
@@ -42,6 +44,8 @@ export function checkDiagram(doc: UfsmDocument, index: DocIndex, duplicateIds: b
     if (geometry) {
       for (const p of sheetFit(index))
         warn(p.problem === "outside" ? "outside-frame" : "title-block", sheetFitMessage(index, p), p.id);
+      // ---- readability: labels over labels or states, nearly straight lines with a jog
+      out.push(...checkReadability(index));
       // ---- action blocks fit their states. Lines hidden by a height the user set are not reported: the block marks them.
       for (const { vertex } of index.vertices.values()) {
         if (vertex.kind !== "state") continue;

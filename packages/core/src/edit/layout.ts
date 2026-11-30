@@ -554,6 +554,17 @@ export function toSRoute(doc: UfsmDocument, transitionId: Id): void {
 }
 
 /**
+ * Make a transition fully automatic again: an S route without pinned ends, with a centred jog and the default label,
+ * whatever it was before (a free route, or an S route with stored ends, jog or label).
+ */
+export function resetRoute(doc: UfsmDocument, transitionId: Id): void {
+  if (!doc.machine.transitions.some((t) => t.id === transitionId)) return;
+  const e = doc.diagram?.transitions[transitionId];
+  if (e?.route === "s" && !e.from && !e.to && !e.jog && !e.label) return;
+  diagramOf(doc).transitions[transitionId] = { route: "s" };
+}
+
+/**
  * Add a bend point at absolute point `p` (snapped) to the segment of a transition nearest to it. An S route becomes
  * a free route first (toFreeRoute), keeping its shape. Returns the new bend point's index, or -1.
  */

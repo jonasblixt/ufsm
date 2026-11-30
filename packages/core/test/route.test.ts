@@ -7,7 +7,16 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import Ajv from "ajv";
-import { UfsmFormatError, indexV1, loadModel, parseV1, serializeV1, type Side, type UfsmDocument } from "../src";
+import {
+  UfsmFormatError,
+  checkV1,
+  indexV1,
+  loadModel,
+  parseV1,
+  serializeV1,
+  type Side,
+  type UfsmDocument,
+} from "../src";
 import {
   attachPoint,
   autoSides,
@@ -17,6 +26,7 @@ import {
   labelAnchor,
   routeInfo,
   sRoute,
+  transitionLabelBox,
   vertexBox,
   type Box,
   type Pt,
@@ -323,7 +333,9 @@ describe("S routes in documents", () => {
     assert.ok(routeInfo(index, "t4")!.fromPinned);
     assert.equal(routeInfo(index, "t4")!.to.side, "top", "the free end faces the pinned one");
     assert.equal(t3.jog?.value, 300 + 0, "a stored jog is relative to the transition's region (the root sheet here)");
-    assert.notEqual(t2.jog?.value, t5.jog?.value, "parallel routes get different default jogs");
+    // A's right side and B's left side carry only routes between A and B: they run straight, side by side
+    for (const id of ["t2", "t3", "t5"]) assert.equal(edgeGeometry(index, id)!.points.length, 2, `${id} is straight`);
+    assert.equal(new Set(["t2", "t3", "t5"].map((id) => edgeGeometry(index, id)!.points[0]!.y)).size, 3);
     for (const id of ["t1", "t2", "t3", "t4", "t5"]) {
       const t = index.transitions.get(id)!,
         info = routeInfo(index, id)!;
@@ -385,8 +397,10 @@ describe("S routes in documents", () => {
     const before = edgeGeometry(indexV1(doc), "t2")!.points;
     doc.diagram!.states["s3"]!.y += 40;
     const after = edgeGeometry(indexV1(doc), "t2")!.points;
-    assert.deepEqual(after[0], before[0], "the start stays on A");
-    assert.equal(after[after.length - 1]!.y, before[before.length - 1]!.y + 40, "the end moves with B");
+    // automatic ends between facing sides follow the overlap of the two sides: the route stays straight
+    assert.equal(after.length, 2, "still straight");
+    assert.equal(after[0]!.x, before[0]!.x, "the start stays on A's side");
+    assert.ok(after[0]!.y > before[0]!.y, "and moves down with the overlap");
     doc.diagram!.states["s3"]!.x = 120;
     doc.diagram!.states["s3"]!.y = 500;
     assert.deepEqual(
@@ -483,5 +497,198 @@ describe("S routes in documents", () => {
       }
     }
     assert.ok(n > 500, `${n} transitions`);
+  });
+});
+
+describe("S routes between facing sides (readability)", () => {
+  /** Two states and routes between them, every end automatic. */
+  function pair(a: Box, b: Box, transitions: [string, string][], labels: Record<string, string> = {}): UfsmDocument {
+    return parseV1(
+      JSON.stringify({
+        format: "ufsm",
+        version: 1,
+        name: "p",
+        declarations: {
+          events: Object.entries(labels).map(([, name], i) => ({ id: `ev${i + 1}`, name })),
+          signals: [],
+          actions: [],
+          guards: [],
+        },
+        machine: {
+          root: {
+            id: "r0",
+            states: [
+              { id: "s1", kind: "state", name: "A" },
+              { id: "s2", kind: "state", name: "B" },
+            ],
+          },
+          transitions: transitions.map(([from, to], i) => {
+            const ev = Object.keys(labels).indexOf(`t${i + 1}`);
+            return { id: `t${i + 1}`, from, to, ...(ev >= 0 ? { on: `ev${ev + 1}` } : {}) };
+          }),
+        },
+        diagram: {
+          paper: "A4",
+          states: { s1: a, s2: b },
+          regions: {},
+          transitions: Object.fromEntries(transitions.map((_, i) => [`t${i + 1}`, { route: "s" }])),
+        },
+      }),
+    );
+  }
+
+  it("a route between states of different heights runs straight where their sides overlap", () => {
+    const doc = pair({ x: 100, y: 100, w: 160, h: 80 }, { x: 400, y: 100, w: 160, h: 110 }, [["s1", "s2"]]);
+    const pts = edgeGeometry(indexV1(doc), "t1")!.points;
+    assert.equal(pts.length, 2, JSON.stringify(pts));
+    assert.equal(pts[0]!.y, pts[1]!.y);
+  });
+
+  it("a there-and-back pair runs as two straight lines with their labels on the outer sides", () => {
+    const horizontal = pair(
+      { x: 100, y: 100, w: 160, h: 80 },
+      { x: 400, y: 100, w: 160, h: 80 },
+      [
+        ["s1", "s2"],
+        ["s2", "s1"],
+      ],
+      { t1: "eGo", t2: "eBack" },
+    );
+    let ix = indexV1(horizontal);
+    const [go, back] = ["t1", "t2"].map((id) => edgeGeometry(ix, id)!);
+    assert.equal(go!.points.length, 2);
+    assert.equal(back!.points.length, 2);
+    assert.ok(go!.points[0]!.y < back!.points[0]!.y, "the first one above");
+    const [lgo, lback] = ["t1", "t2"].map((id) => transitionLabelBox(ix, ix.transitions.get(id)!)!);
+    assert.ok(lgo!.y + lgo!.h <= go!.points[0]!.y, "its label above its line");
+    assert.ok(lback!.y >= back!.points[0]!.y, "the other's label below its line");
+    const vertical = pair(
+      { x: 100, y: 100, w: 160, h: 80 },
+      { x: 100, y: 300, w: 160, h: 80 },
+      [
+        ["s1", "s2"],
+        ["s2", "s1"],
+      ],
+      { t1: "eDown", t2: "eUp" },
+    );
+    ix = indexV1(vertical);
+    const [down, up] = ["t1", "t2"].map((id) => edgeGeometry(ix, id)!);
+    assert.ok(down!.points[0]!.x < up!.points[0]!.x, "the first one on the left");
+    const [ldown, lup] = ["t1", "t2"].map((id) => transitionLabelBox(ix, ix.transitions.get(id)!)!);
+    assert.ok(ldown!.x + ldown!.w <= down!.points[0]!.x, "its label left of its line");
+    assert.ok(lup!.x >= up!.points[0]!.x, "the other's label right of its line");
+    assert.deepEqual(
+      checkV1(vertical).filter((d) => d.code === "label-overlap"),
+      [],
+    );
+  });
+
+  it("three routes between facing sides are straightened only when their labels fit between the lines", () => {
+    // the overlap (y 140..180) leaves 10 units between three lines: their labels would cross the lines next to them
+    const routes: [string, string][] = [
+      ["s1", "s2"],
+      ["s1", "s2"],
+      ["s2", "s1"],
+    ];
+    const labels = { t1: "e1", t2: "e2", t3: "e3" };
+    const lineOverLabel = (doc: UfsmDocument): string[] => {
+      const ix = indexV1(doc);
+      const found: string[] = [];
+      for (const t of doc.machine.transitions) {
+        const box = transitionLabelBox(ix, t)!;
+        for (const u of doc.machine.transitions) {
+          if (u === t) continue;
+          const pts = edgeGeometry(ix, u.id)!.points;
+          for (let k = 0; k + 1 < pts.length; k++) {
+            const [p, q] = [pts[k]!, pts[k + 1]!];
+            if (p.y !== q.y) continue;
+            const y = p.y;
+            const x0 = Math.min(p.x, q.x),
+              x1 = Math.max(p.x, q.x);
+            if (y > box.y && y < box.y + box.h && x1 > box.x && x0 < box.x + box.w) found.push(`${u.id} over ${t.id}`);
+          }
+        }
+      }
+      return found;
+    };
+    const tight = pair({ x: 200, y: 100, w: 100, h: 80 }, { x: 500, y: 140, w: 100, h: 80 }, routes, labels);
+    assert.deepEqual(lineOverLabel(tight), []);
+    assert.deepEqual(
+      checkV1(tight).filter((d) => d.code === "label-overlap"),
+      [],
+    );
+    // with room for a label between each pair of lines, all three run straight
+    const roomy = pair({ x: 200, y: 100, w: 100, h: 120 }, { x: 500, y: 100, w: 100, h: 120 }, routes, labels);
+    const ix = indexV1(roomy);
+    for (const id of ["t1", "t2", "t3"]) assert.equal(edgeGeometry(ix, id)!.points.length, 2, id);
+    assert.deepEqual(lineOverLabel(roomy), []);
+  });
+
+  it("an end alone on its side lines up with the other end of its route", () => {
+    // A's right side also takes a route from below, so its ends are spread; B's lone end follows A's
+    const doc = pair({ x: 100, y: 100, w: 160, h: 120 }, { x: 400, y: 100, w: 160, h: 120 }, [["s1", "s2"]]);
+    doc.machine.root.states.push({ id: "s3", kind: "state", name: "C" });
+    doc.diagram!.states["s3"] = { x: 400, y: 400, w: 160, h: 120 };
+    doc.machine.transitions.push({ id: "t2", from: "s3", to: "s1" });
+    doc.diagram!.transitions["t2"] = {
+      route: "s",
+      from: { side: "left", offset: 40 },
+      to: { side: "right", offset: 80 },
+    };
+    const pts = edgeGeometry(indexV1(doc), "t1")!.points;
+    assert.equal(pts.length, 2, JSON.stringify(pts));
+  });
+
+  it("an end alone on its side does not line up onto an end the file pins there", () => {
+    // A's right side has two automatic ends (to B at y 140, to E at y 180); B's lone end would move level with A's
+    // (y 140), where C -> B's pinned end attaches
+    const doc = pair({ x: 100, y: 100, w: 160, h: 120 }, { x: 400, y: 100, w: 160, h: 120 }, [["s2", "s1"]]);
+    doc.machine.root.states.push({ id: "s3", kind: "state", name: "C" }, { id: "s4", kind: "state", name: "E" });
+    doc.diagram!.states["s3"] = { x: 100, y: 400, w: 160, h: 120 };
+    doc.diagram!.states["s4"] = { x: 400, y: 300, w: 160, h: 120 };
+    doc.machine.transitions.push({ id: "t2", from: "s3", to: "s2" }, { id: "t3", from: "s1", to: "s4" });
+    doc.diagram!.transitions["t2"] = {
+      route: "s",
+      from: { side: "right", offset: 60 },
+      to: { side: "left", offset: 40 },
+    };
+    doc.diagram!.transitions["t3"] = { route: "s" };
+    const ix = indexV1(doc);
+    const pinnedEnd = edgeGeometry(ix, "t2")!.points.at(-1)!;
+    const start = edgeGeometry(ix, "t1")!.points[0]!;
+    assert.equal(start.x, pinnedEnd.x, "both on B's left side");
+    assert.ok(Math.abs(start.y - pinnedEnd.y) >= 10, `B -> A starts at y ${start.y}, C -> B ends at y ${pinnedEnd.y}`);
+  });
+
+  it("a route into an off-page region is not straightened with coordinates from the other sheet", () => {
+    // A on the root sheet -> Q inside P's off-page region: where Q lies on its own sheet does not move A's end
+    const doc = pair({ x: 100, y: 100, w: 160, h: 120 }, { x: 400, y: 100, w: 300, h: 200 }, []);
+    doc.machine.root.states[1] = {
+      id: "s2",
+      kind: "state",
+      name: "P",
+      regions: [{ id: "r1", states: [{ id: "s3", kind: "state", name: "Q" }] }],
+    };
+    doc.diagram!.regions["r1"] = { offPage: true };
+    doc.machine.transitions.push({ id: "t1", from: "s1", to: "s3" });
+    doc.diagram!.transitions["t1"] = { route: "s" };
+    const fromAt = (y: number): number => {
+      doc.diagram!.states["s3"] = { x: 400, y, w: 160, h: 80 };
+      return routeInfo(indexV1(doc), "t1")!.from.offset;
+    };
+    assert.equal(fromAt(110), fromAt(130));
+  });
+
+  it("a label that wraps above its line is lifted so its last line stays above it", () => {
+    const doc = pair({ x: 100, y: 100, w: 160, h: 80 }, { x: 360, y: 100, w: 160, h: 80 }, [["s1", "s2"]], {
+      t1: "eAVeryLongEventNameThatWrapsForSure",
+    });
+    doc.machine.transitions[0]!.guard = [{ call: "g1" }];
+    doc.declarations.guards.push({ id: "g1", name: "another_long_guard_name" });
+    const ix = indexV1(doc);
+    const line = edgeGeometry(ix, "t1")!.points[0]!.y;
+    const box = transitionLabelBox(ix, ix.transitions.get("t1")!)!;
+    assert.ok(box.h > 20, "it wraps");
+    assert.ok(box.y + box.h <= line, `the box ends at ${box.y + box.h}, the line is at ${line}`);
   });
 });

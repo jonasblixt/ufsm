@@ -331,9 +331,10 @@ describe("fit on the sheet", () => {
     const tb = sheetFrame("A4").titleBlock;
     doc.diagram!.states["s3"] = { x: tb.x + 10, y: tb.y - 50, w: 100, h: 60 };
     assert.deepEqual(codes(doc), ["title-block s3: state 'B' overlaps the title block (sheet 1, D4)"]);
-    // B just above the block, A left of it and lower: t2's S route runs inside the block
+    // B just above the block, A left of it and lower (their facing sides do not overlap, so the route cannot run
+    // straight): t2's S route runs inside the block
     doc.diagram!.states["s3"] = { x: tb.x + 300, y: tb.y - 120, w: 100, h: 100 };
-    doc.diagram!.states["s2"] = { x: tb.x - 400, y: tb.y - 80, w: 300, h: 200 };
+    doc.diagram!.states["s2"] = { x: tb.x - 400, y: tb.y, w: 300, h: 180 };
     assert.deepEqual(
       sheetFit(indexV1(doc)).map((p) => [p.id, p.problem]),
       [["t2", "title-block"]],
@@ -447,17 +448,17 @@ describe("transition labels", () => {
     const doc = load("tests/models/test_external_transitions.ufsm");
     const index = indexV1(doc);
     const t = index.transitions.get("t6")!;
-    assert.deepEqual(transitionLabelItems(index, t), ["selfP", " / aP()"]);
+    assert.deepEqual(transitionLabelItems(index, t), ["selfP", "/ aP()"]);
     const at = { x: 100, y: 200, w: 120 };
     const one = layoutTransitionLabel(index, t, at, (text) => text.length * 7);
     assert.deepEqual(
       one.items.map((i) => [i.x, i.y]),
       [
         [100, 200 + LABEL_FIRST_LINE],
-        [145, 200 + LABEL_FIRST_LINE],
+        [142, 200 + LABEL_FIRST_LINE],
       ],
     );
-    assert.deepEqual(one.box, { x: 100, y: 200 + LABEL_TOP, w: 94, h: 20 });
+    assert.deepEqual(one.box, { x: 100, y: 200 + LABEL_TOP, w: 84, h: 20 }, "one space (a 7-unit cell) between items");
     const narrow = layoutTransitionLabel(index, t, { ...at, w: 60 }, (text) => text.length * 7);
     assert.deepEqual(
       narrow.items.map((i) => [i.x, i.y]),
