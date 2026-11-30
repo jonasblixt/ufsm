@@ -42,6 +42,8 @@ export interface ServerOptions {
   output: Writable;
   /** Extra text for the instructions (which mode the server is in). */
   modeNote?: string;
+  /** Diagnostics (default: stderr). */
+  log?: (line: string) => void;
 }
 
 class RpcError extends Error {
@@ -59,8 +61,14 @@ export function serve(opts: ServerOptions): Promise<void> {
     opts.output.write(JSON.stringify(msg) + "\n");
   };
   const rl = createInterface({ input: opts.input, crlfDelay: Infinity });
-  // one request at a time, in order: tools change one document
+  const log = opts.log ?? ((message: string): void => void process.stderr.write(`ufsm mcp: ${message}\n`));
+  // tool calls one at a time, in order: they change one document, and in the editor one can wait minutes for the
+  // user; everything else is answered at once, so a client's ping or list never waits behind them
   let queue: Promise<void> = Promise.resolve();
+  const running = new Set<Promise<void>>();
+  /** `p` with its failure logged: one message that fails never stops the ones after it. */
+  const guarded = (p: Promise<void>): Promise<void> =>
+    p.catch((e: unknown) => log(e instanceof Error ? (e.stack ?? e.message) : String(e)));
 
   const handle = async (req: Request): Promise<unknown> => {
     const p = req.params ?? {};
@@ -127,10 +135,33 @@ export function serve(opts: ServerOptions): Promise<void> {
     } catch (e) {
       const code = e instanceof RpcError ? e.code : -32603;
       const message = e instanceof Error ? e.message : String(e);
-      if (!(e instanceof RpcError))
-        process.stderr.write(`ufsm mcp: ${e instanceof Error ? (e.stack ?? message) : message}\n`);
+      if (!(e instanceof RpcError)) log(e instanceof Error ? (e.stack ?? message) : message);
       send({ jsonrpc: "2.0", id: msg.id, error: { code, message } });
     }
+  };
+
+  /** Check one message's shape and run it: tool calls and resource reads in the queue, the rest at once. */
+  const dispatch = (m: unknown): void => {
+    if (m === null || typeof m !== "object" || Array.isArray(m)) {
+      log(`ignored a message that is not an object: ${String(JSON.stringify(m)).slice(0, 80)}`);
+      return;
+    }
+    const msg = m as Partial<Request>;
+    const id = msg.id;
+    const idOk = id === undefined || id === null || typeof id === "string" || typeof id === "number";
+    if (!idOk || typeof msg.method !== "string") {
+      // a request we cannot read; without an id (a notification, a reply) there is no one to answer
+      if (id !== undefined && id !== null)
+        send({ jsonrpc: "2.0", id: idOk ? id : null, error: { code: -32600, message: "invalid request" } });
+      return;
+    }
+    const req = msg as Request;
+    if (QUEUED.has(req.method)) {
+      queue = guarded(queue.then(() => onMessage(req)));
+      return;
+    }
+    const p = guarded(onMessage(req)).then(() => void running.delete(p));
+    running.add(p);
   };
 
   rl.on("line", (line) => {
@@ -142,8 +173,10 @@ export function serve(opts: ServerOptions): Promise<void> {
       send({ jsonrpc: "2.0", id: null, error: { code: -32700, message: "parse error" } });
       return;
     }
-    const msgs = Array.isArray(parsed) ? parsed : [parsed];
-    for (const m of msgs) queue = queue.then(() => onMessage(m as Request));
+    for (const m of Array.isArray(parsed) ? parsed : [parsed]) dispatch(m);
   });
-  return new Promise((done) => rl.on("close", () => void queue.then(done)));
+  return new Promise((done) => rl.on("close", () => void Promise.all([queue, ...running]).then(() => done())));
 }
+
+/** The methods that wait for the ones before them. */
+const QUEUED = new Set(["tools/call", "resources/read"]);

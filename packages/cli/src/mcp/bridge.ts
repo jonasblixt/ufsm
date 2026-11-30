@@ -14,12 +14,16 @@ import { join } from "node:path";
 import { createInterface } from "node:readline";
 
 /** The editor's config folder (Tauri's app_config_dir for se.blxt.ufsm); UFSM_CONFIG_DIR overrides it. */
-export function editorConfigDir(env: NodeJS.ProcessEnv = process.env): string {
+export function editorConfigDir(
+  env: NodeJS.ProcessEnv = process.env,
+  platform: NodeJS.Platform = process.platform,
+): string {
   if (env["UFSM_CONFIG_DIR"]) return env["UFSM_CONFIG_DIR"];
   const id = "se.blxt.ufsm";
-  if (process.platform === "win32") return join(env["APPDATA"] ?? join(homedir(), "AppData", "Roaming"), id);
-  if (process.platform === "darwin") return join(homedir(), "Library", "Application Support", id);
-  return join(env["XDG_CONFIG_HOME"] ?? join(homedir(), ".config"), id);
+  // an empty variable counts as unset (it would make the path relative to the working folder)
+  if (platform === "win32") return join(env["APPDATA"] || join(homedir(), "AppData", "Roaming"), id);
+  if (platform === "darwin") return join(homedir(), "Library", "Application Support", id);
+  return join(env["XDG_CONFIG_HOME"] || join(homedir(), ".config"), id);
 }
 
 export interface Endpoint {

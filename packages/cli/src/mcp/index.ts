@@ -2,7 +2,8 @@
 // Copyright (C) 2026 Jonas Blixt <jonas@blxt.se>
 
 /**
- * `ufsm mcp [--headless | --connect PORT] [--in model.ufsm]`: the MCP server on stdio.
+ * `ufsm mcp [--headless | --connect PORT] [--in model.ufsm]`: the MCP server on stdio. `ufsm mcp setup` and
+ * `ufsm mcp remove` register it with AI clients (setup.ts).
  *
  * Auto (the default): the editor when it listens for agents (Settings › Agents), else headless. A headless session
  * moves to an editor that starts later, but only while nothing was done headless (no machine opened or made), so no
@@ -18,6 +19,7 @@ import { basename } from "node:path";
 import { machinePng } from "../render/index";
 import { HeadlessHost } from "./headless";
 import { hostRunner, serve, type ToolRunner } from "./server";
+import { runSetup } from "./setup";
 
 /** Tools whose `path` names a file: made absolute here, as the editor resolves nothing against this process's folder. */
 const PATH_TOOLS = new Set(["open", "save"]);
@@ -48,6 +50,9 @@ function editorRunner(link: EditorLink, cwd: string): ToolRunner {
 }
 
 export async function runMcp(argv: string[]): Promise<number> {
+  // `ufsm mcp setup|remove`: register the server with AI clients (setup.ts)
+  if (argv[0] === "setup") return runSetup("setup", argv.slice(1));
+  if (argv[0] === "remove" || argv[0] === "uninstall") return runSetup("remove", argv.slice(1));
   const { values } = parseArgs({
     args: argv,
     options: { in: { type: "string" }, headless: { type: "boolean" }, connect: { type: "string" } },
@@ -83,8 +88,15 @@ export async function runMcp(argv: string[]): Promise<number> {
 
   if (only !== "headless") await tryLink().catch(() => undefined);
   if (values.in) {
-    if (link) await editorRunner(link, cwd).call("open", { path: resolve(cwd, values.in) });
-    else await headless.open(resolve(cwd, values.in));
+    if (link) {
+      // the editor answers a failed open with a tool error, not a rejection: fail as the headless open would
+      const r = await editorRunner(link, cwd).call("open", { path: resolve(cwd, values.in) });
+      if (r.isError) {
+        link.close();
+        const why = (r.content ?? []).map((c) => (c.type === "text" ? c.text : "")).join(" ");
+        throw new Error(`--in ${values.in}: ${why || "the editor could not open it"}`);
+      }
+    } else await headless.open(resolve(cwd, values.in));
   }
 
   const runner = async (): Promise<ToolRunner> => {

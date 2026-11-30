@@ -3,18 +3,27 @@
 
 /**
  * Drawing a sheet without the editor: the editor's own renderer (@ufsm/editor/drawing, the File › Export SVG drawing in
- * the theme's light colors) gives SVG, and resvg (WebAssembly, MPL-2.0) rasterizes it to PNG for `ufsm export` and the
+ * the light colors of the theme the user picked in the editor, from its settings.json) gives SVG, and resvg (WebAssembly, MPL-2.0) rasterizes it to PNG for `ufsm export` and the
  * headless `screenshot` of `ufsm mcp`. resvg sees no system fonts, and a headless machine may have none, so the fonts
  * ship with uFSM: DejaVu Sans and DejaVu Sans Mono (the dejavu-fonts-ttf package, Bitstream Vera licence). Text is
  * measured with the same fonts, so labels fit what is drawn.
  */
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
+import { join } from "node:path";
 import { indexV1, type UfsmDocument } from "@ufsm/core";
 import { screenshotSheet, type ScreenshotOptions } from "@ufsm/core/agent";
-import { DEFAULT_THEME, exportTheme, sheetSvg, type SvgMeasure } from "@ufsm/editor/drawing";
+import {
+  DEFAULT_THEME,
+  exportTheme,
+  parseSettings,
+  sheetSvg,
+  type SvgMeasure,
+  type ThemeSetting,
+} from "@ufsm/editor/drawing";
 import { initWasm, Resvg } from "@resvg/resvg-wasm";
 import { readFontMetrics, textWidth, type FontMetrics } from "./font-metrics";
+import { editorConfigDir } from "../mcp/bridge";
 
 const require = createRequire(import.meta.url);
 
@@ -72,12 +81,30 @@ export function fontMeasure(): SvgMeasure {
   };
 }
 
-/** One sheet of a machine as SVG, as File › Export SVG draws it. */
-export function machineSvg(doc: UfsmDocument, opts: ScreenshotOptions & { fileName?: string } = {}): string {
+/**
+ * The color theme the editor uses (settings.json in its config folder, `UFSM_CONFIG_DIR` overrides it), so a picture
+ * drawn here looks like the user's File › Export SVG. The default theme when there is no settings file or it cannot be
+ * read; parseSettings turns a broken file or theme into defaults.
+ */
+export function userTheme(env: NodeJS.ProcessEnv = process.env): ThemeSetting {
+  let text: string | undefined;
+  try {
+    text = readFileSync(join(editorConfigDir(env), "settings.json"), "utf8");
+  } catch {
+    return DEFAULT_THEME;
+  }
+  return parseSettings(text).settings.theme;
+}
+
+/** One sheet of a machine as SVG, as File › Export SVG draws it: in the user's theme unless `theme` is given. */
+export function machineSvg(
+  doc: UfsmDocument,
+  opts: ScreenshotOptions & { fileName?: string; theme?: ThemeSetting } = {},
+): string {
   const index = indexV1(doc);
   return sheetSvg(index, screenshotSheet(index, opts), {
     frame: opts.frame === true,
-    theme: exportTheme(DEFAULT_THEME),
+    theme: exportTheme(opts.theme ?? userTheme()),
     measure: fontMeasure(),
     ...(opts.fileName !== undefined ? { fileName: opts.fileName } : {}),
   });
@@ -109,22 +136,25 @@ export async function rasterize(svg: string, width: number): Promise<Uint8Array>
       monospaceFamily: "DejaVu Sans Mono",
     },
   });
+  let image: ReturnType<typeof r.render> | undefined;
   try {
-    const image = r.render();
-    try {
-      return image.asPng();
-    } finally {
-      image.free();
-    }
+    image = r.render();
+    return image.asPng();
   } finally {
-    r.free();
+    // freeing after a failed render can throw too; the render's own error is the one to report
+    try {
+      image?.free();
+      r.free();
+    } catch {
+      /* the wasm objects are dropped either way */
+    }
   }
 }
 
-/** A sheet as a PNG screenshot for an agent (base64). */
+/** A sheet as a PNG screenshot for an agent (base64), in the user's theme unless `theme` is given. */
 export async function machinePng(
   doc: UfsmDocument,
-  opts: ScreenshotOptions,
+  opts: ScreenshotOptions & { fileName?: string; theme?: ThemeSetting },
 ): Promise<{ data: string; mimeType: "image/png" }> {
   const png = await rasterize(machineSvg(doc, opts), opts.width ?? 1600);
   return { data: Buffer.from(png).toString("base64"), mimeType: "image/png" };

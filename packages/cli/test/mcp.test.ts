@@ -5,10 +5,11 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { PassThrough } from "node:stream";
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { loadModel } from "@ufsm/core";
+import type { ToolResult } from "@ufsm/core/agent";
 import { HeadlessHost } from "../src/mcp/headless";
 import { hostRunner, serve } from "../src/mcp/server";
 import { skillFiles, skills } from "../src/mcp/skills";
@@ -30,10 +31,12 @@ async function session(host: HeadlessHost, requests: { method: string; params?: 
   requests.forEach((r, i) => input.write(JSON.stringify({ jsonrpc: "2.0", id: i + 1, ...r }) + "\n"));
   input.end();
   await done;
+  // only tool calls are answered in order
   return buf
     .trim()
     .split("\n")
-    .map((l) => JSON.parse(l) as Reply);
+    .map((l) => JSON.parse(l) as Reply)
+    .sort((a, b) => a.id - b.id);
 }
 
 const call = (name: string, args: unknown = {}) => ({ method: "tools/call", params: { name, arguments: args } });
@@ -60,6 +63,82 @@ describe("ufsm mcp", () => {
     assert.equal((list!.result!["resources"] as unknown[]).length, skillFiles("ufsm-modeling").length);
     assert.match((read!.result!["contents"] as { text: string }[])[0]!.text, /One direction of flow/);
     assert.equal(bad!.error!.code, -32601);
+  });
+
+  it("survives messages that are not requests, and answers the next one", async () => {
+    const input = new PassThrough(),
+      output = new PassThrough();
+    let buf = "";
+    output.on("data", (d: Buffer) => (buf += d.toString()));
+    const logged: string[] = [];
+    const done = serve({ runner: () => hostRunner(new HeadlessHost()), input, output, log: (l) => logged.push(l) });
+    for (const line of ["null", "[null]", "42", '"x"', "[]", '{"jsonrpc":"2.0","id":7}', '{"id":{},"method":"ping"}'])
+      input.write(line + "\n");
+    input.write(JSON.stringify({ jsonrpc: "2.0", id: 8, method: "ping" }) + "\n");
+    input.write(JSON.stringify({ jsonrpc: "2.0", id: 9, ...call("inspect_machine") }) + "\n");
+    input.end();
+    await done;
+    const replies = buf
+      .trim()
+      .split("\n")
+      .map((l) => JSON.parse(l) as { id: unknown; result?: { isError?: boolean }; error?: { code: number } });
+    assert.deepEqual(
+      replies.map((r) => [r.id, r.error?.code ?? "ok"]),
+      [
+        [7, -32600],
+        [null, -32600],
+        [8, "ok"],
+        [9, "ok"],
+      ],
+    );
+    assert.equal(logged.filter((l) => /not an object/.test(l)).length, 4, logged.join("\n"));
+  });
+
+  it("answers ping and the lists while a tool call waits", async () => {
+    const input = new PassThrough(),
+      output = new PassThrough();
+    const replies: { id: number }[] = [];
+    let buf = "";
+    let arrived: () => void = () => undefined;
+    output.on("data", (d: Buffer) => {
+      buf += d.toString();
+      for (let nl = buf.indexOf("\n"); nl >= 0; nl = buf.indexOf("\n")) {
+        replies.push(JSON.parse(buf.slice(0, nl)) as { id: number });
+        buf = buf.slice(nl + 1);
+        arrived();
+      }
+    });
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((r) => (release = r));
+    const calls: string[] = [];
+    const runner = {
+      call: async (name: string): Promise<ToolResult> => {
+        calls.push(name);
+        if (calls.length === 1) await gate; // the editor waits for the user
+        return { content: [{ type: "text", text: name }] };
+      },
+    };
+    const done = serve({ runner: () => runner, input, output });
+    const send = (id: number, r: { method: string; params?: unknown }) =>
+      input.write(JSON.stringify({ jsonrpc: "2.0", id, ...r }) + "\n");
+    send(1, call("inspect_machine"));
+    send(2, call("undo"));
+    send(3, { method: "ping" });
+    send(4, { method: "tools/list" });
+    send(5, { method: "initialize", params: {} });
+    while (replies.length < 3) await new Promise<void>((r) => (arrived = r));
+    assert.deepEqual(
+      replies.map((r) => r.id),
+      [3, 4, 5],
+    );
+    assert.deepEqual(calls, ["inspect_machine"], "the second tool call waits for the first");
+    release();
+    input.end();
+    await done;
+    assert.deepEqual(
+      replies.map((r) => r.id),
+      [3, 4, 5, 1, 2],
+    );
   });
 
   it("builds, saves and generates in a headless session", async () => {
@@ -101,6 +180,24 @@ describe("ufsm mcp", () => {
     await host.save(join(dir, "m.ufsm"));
     await assert.rejects(host.writeGenerated(".", [{ name: "m.py", text: "x" }]), /not overwriting/);
     assert.equal(readFileSync(join(dir, "m.py"), "utf8"), "# my own code\n");
+    // only plain names of generated files, as the editor's write_generated
+    for (const name of ["../m.c", "sub/m.c", "sub\\m.c", "C:m.c", "..", "m.ufsm", "m.json", "m", ".bashrc", ""])
+      await assert.rejects(host.writeGenerated("gen", [{ name, text: "x" }]), /not a generated file name/, name);
+    assert.ok(!existsSync(join(dir, "gen")), "nothing written");
+    assert.deepEqual(await host.writeGenerated("gen", [{ name: "m.hpp", text: "// generated by ufsm\n" }]), [
+      join(dir, "gen", "m.hpp"),
+    ]);
+  });
+
+  it("saves through a temporary file", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "ufsm-mcp-"));
+    const host = new HeadlessHost(dir);
+    host.newMachine("m");
+    await host.save("m.ufsm");
+    host.newMachine("n");
+    await host.save("m.ufsm");
+    assert.equal(loadModel(readFileSync(join(dir, "m.ufsm"), "utf8")).doc.name, "n");
+    assert.deepEqual(readdirSync(dir), ["m.ufsm"], "no temporary file left");
   });
 
   it("a v0 file is converted and must be saved under a new name", async () => {

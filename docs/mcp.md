@@ -11,26 +11,50 @@ rule check after every change, and follow a bundled style guide.
 
 ## Setup
 
-Until the CLI ships as one binary, run it from a checkout with Node 22.18 or later (`npm install` once):
+`ufsm mcp setup` registers the server with the AI clients on this computer, under the name `ufsm`:
 
 ```sh
-claude mcp add --scope user ufsm -- node <repo>/node_modules/tsx/dist/cli.mjs <repo>/packages/cli/src/main.ts mcp
+npm run ufsm -- mcp setup              # every client found: Claude Code, Claude Desktop, Cursor, VS Code
+npm run ufsm -- mcp setup --client claude-code --headless
+npm run ufsm -- mcp setup --dry-run    # show what would change, write nothing
+npm run ufsm -- mcp remove             # take the entry out again
 ```
 
-Other clients take the same command in their server list:
+It registers the command of this install. From a checkout (Node 22.18 or later, `npm install` once) that is
+`node <repo>/node_modules/tsx/dist/cli.mjs <repo>/packages/cli/src/main.ts mcp` with absolute paths (run setup again
+after moving the checkout or upgrading Node); from a single binary, `ufsm mcp`. `--headless` adds `--headless`.
+
+| Client | `--client` | File (Windows / macOS / Linux) |
+|---|---|---|
+| Claude Code (user scope) | `claude-code` | `~/.claude.json` (`$CLAUDE_CONFIG_DIR/.claude.json` when set) |
+| Claude Desktop | `claude-desktop` | `%APPDATA%\Claude\` / `~/Library/Application Support/Claude/` / `~/.config/Claude/`, file `claude_desktop_config.json` |
+| Cursor | `cursor` | `~/.cursor/mcp.json` |
+| VS Code (user) | `vscode` | `%APPDATA%\Code\User\` / `~/Library/Application Support/Code/User/` / `~/.config/Code/User/`, file `mcp.json` |
+
+Without `--client` it sets up every client whose folder exists; a client named with `--client` gets its file created
+when it has none. Only the `ufsm` entry changes: the rest of the file stays as it was, byte for byte, and setup checks
+that before writing (it also refuses when the file changed while it worked: run it again). The original is kept as
+`<file>.ufsm-setup.bak` (numbered when another backup with other contents is there; an existing backup is never
+overwritten), and the edit is checked token by token, comments included. A file that is not valid JSON is left alone
+and reported. Restart the client afterwards; close Claude
+Desktop first, as it rewrites its own file. `UFSM_SETUP_HOME` puts every path under one folder (for trying it out).
+
+By hand, the entry is the same command in the client's server list (VS Code: `servers`, with `"type": "stdio"`):
 
 ```json
 { "mcpServers": { "ufsm": { "command": "node", "args": ["<repo>/node_modules/tsx/dist/cli.mjs", "<repo>/packages/cli/src/main.ts", "mcp"] } } }
 ```
 
-`ufsm mcp --in model.ufsm` opens a model at start. Don't use `npm run ufsm -- mcp` for a client: npm prints its own
-lines to stdout, which carries the protocol.
+`ufsm mcp --in model.ufsm` opens a model at start. Don't use `npm run ufsm -- mcp` as the client's command: npm prints
+its own lines to stdout, which carries the protocol (`npm run ufsm -- mcp setup` is fine: it only writes the config).
 
 ## Modes
 
 - **Editor**: when the editor runs with **Settings › Agents › Let AI agents connect** on, the server works on the
-  editor's active tab. You see every change as it happens, each batch is one undo step, the status line says what
-  the agent did, and `inspect_machine` tells the agent what you have selected. Models the agent opens or saves by
+  editor's active tab. You see every change as it happens, each batch is one undo step and selects what it created
+  or changed (switching to their sheet when none is on the one shown, never while you are dragging or typing), the
+  status line says what the agent did, the status bar shows "Agent" while one is connected, and `inspect_machine`
+  tells the agent what you have selected. An agent cannot save over a file that is open in another tab. Models the agent opens or saves by
   path become files the editor may save again, as if you had picked them in a dialog. Generated code goes only into
   the model's folder or below it.
 - **Headless**: without a listening editor, the machine lives in the server until `save`. Undo keeps the last 100
@@ -50,8 +74,9 @@ never uses the editor, and `--connect PORT` uses only the editor.
 | `find_commands` | The edit commands and their parameters (`detail: true` adds each one's JSON Schema). |
 | `batch` | Runs edit commands as one undo step, all or nothing. The reply lists what each step did and the findings the batch added. `dry_run` keeps nothing. |
 | `call_command` | One edit command. |
-| `simulate` | Runs the reference interpreter: reset, then events, printing every exit, enter, transition, call, signal and timer, and the active states. |
-| `screenshot` | A PNG of a sheet, as File › Export SVG draws it: in the editor's webview, or headless by the same renderer and resvg with bundled fonts. |
+| `simulate` | Runs the reference interpreter: reset, then events, printing every exit, enter, transition, call, signal and timer, and the active states. `as_trace: true` returns the run as a conformance trace (the `tests/traces` format: each step's expected calls and active states) to keep. |
+| `run_trace` | Replays a conformance trace on the current machine (its `model` is ignored) and reports `passed: N steps`, or every difference. Read-only. |
+| `screenshot` | A PNG of a sheet, as File › Export SVG draws it (the light variant of your color theme from settings.json): in the editor's webview, or headless by the same renderer and resvg with bundled fonts. |
 | `undo`, `redo` | One change (a batch is one change). |
 | `new_machine`, `open`, `save` | Files. Save writes canonical v1, and a converted v0 file must be saved under a new name. |
 | `generate` | Code for the machine's target or a given one, into `out`, else the target's configured folder, else the model's folder. It never replaces a file uFSM did not generate. `preview` returns the code instead. |
@@ -60,7 +85,9 @@ never uses the editor, and `--connect PORT` uses only the editor.
 
 `state.add`, `pseudo.add`, `transition.add`, `region.add`, `internal.add`, `timer.add`, `note.add`, `state.set`,
 `transition.set`, `transition.layout`, `region.set`, `state.fit`, `vertex.move`, `vertex.resize`, `delete`,
-`decl.add`, `decl.rename`, `decl.delete`, `machine.set`. They live in `packages/core/src/agent/commands.ts`, each with
+`decl.add`, `decl.rename`, `decl.delete`, `machine.set`, `options.set` (signal queue, livelock bound, debug info, trace
+hooks), `target.set` (the code generator, its output folder and settings), `layout.region` (automatic layout of a
+region). They live in `packages/core/src/agent/commands.ts`, each with
 a TypeBox schema for its parameters. How to refer to things:
 
 - **Vertices**: an id (`s3`), or a path of state names from the root (`On/Dimming`). A single name works anywhere
@@ -88,11 +115,14 @@ connection.
   `{"id", "method": "tools/call", "params": {"name", "arguments"}}`, and the answer is `{"id", "result"}` (an MCP tool
   result) or `{"id", "error"}`. The shell hands each request to the webview (event `agent-request`), which runs it
   with the same `callTool` as the headless server (`apps/editor/src/agent-controller.ts`) and answers through the
-  `agents_reply` command. A request that takes more than 300 s is answered with an error. Up to 8 clients at a time.
+  `agents_reply` command. A request that takes more than 300 s is answered with an error. The hello must arrive
+  within 5 s and be at most 4 kB; up to 8 clients past the token check at a time, and at most 16 connections still
+  in their handshake. Every connection is closed when its client goes away or the setting is turned off.
 - **What an agent can reach**: the open machines, through the tools. It cannot reach the file system, except a
-  `.ufsm` file it opens or saves by absolute path, which is added to the fs plugin's scope. Generated code is written
-  by `write_generated` next to such a model, as for File › Generate Code, and never replaces a file uFSM did not
-  generate.
+  `.ufsm` file it opens or saves by absolute path, which is added to the fs plugin's scope (any other path is
+  refused, also one you picked in a dialog this run). A file already open in a tab is shown, never opened twice, and
+  an agent cannot save over a file another tab has open. Generated code is written by `write_generated` next to such
+  a model, as for File › Generate Code, and never replaces a file uFSM did not generate.
 
 ## Design
 
@@ -108,7 +138,8 @@ connection.
   and text is measured from those fonts' own advance widths (`packages/cli/src/render/font-metrics.ts`), so labels
   fit what is drawn. The same drawing is `ufsm export <model> -o sheet.png` (or `.svg`, `--sheet n`, `--frame`).
 - The server (`packages/cli/src/mcp/server.ts`) speaks JSON-RPC 2.0 over stdio, one message per line, protocol
-  revisions 2025-06-18, 2025-03-26 and 2024-11-05. Requests are handled one at a time, in order. Tool failures are
+  revisions 2025-06-18, 2025-03-26 and 2024-11-05. Tool calls and resource reads are handled one at a time, in order; everything else (`initialize`, `ping`, the
+  lists) is answered at once, so a long call never makes a client think the server hung. Tool failures are
   results with `isError`, and protocol errors are JSON-RPC errors.
 - The skills are in `skills/` at the repository root (Agent Skills: copy `skills/ufsm-modeling` to
   `~/.claude/skills/` to use them without the server). The server serves only Markdown files directly in a skill's

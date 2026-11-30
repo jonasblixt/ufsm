@@ -79,6 +79,11 @@ Usage:
                                          Draw a sheet as the editor exports it (default <model>.svg)
   ufsm mcp [--headless | --connect port] [--in model.ufsm]
                                          MCP server on stdio for AI agents (docs/mcp.md)
+  ufsm mcp setup [--client id]... [--headless] [--dry-run]
+                                         Register the MCP server with AI clients: claude-code, claude-desktop,
+                                         cursor, vscode, all (default: those installed); only the "ufsm" entry changes
+  ufsm mcp remove [--client id]... [--dry-run]
+                                         Remove the "ufsm" entry from the clients' configs
   ufsm --version
 
 All commands accept v0 (legacy) and v1 files; v0 files are converted in memory.`;

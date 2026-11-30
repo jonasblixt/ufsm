@@ -4,7 +4,7 @@
 /** Drawing without the editor: the bundled fonts' metrics, SVG and PNG, `ufsm export`, the headless screenshot. */
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -12,9 +12,14 @@ import { fileURLToPath } from "node:url";
 import { loadModel } from "@ufsm/core";
 import { callTool } from "@ufsm/core/agent";
 import { readFontMetrics, textWidth } from "../src/render/font-metrics";
-import { fontMeasure, machinePng, machineSvg, rasterize } from "../src/render/index";
+import { fontMeasure, machinePng, machineSvg, rasterize, userTheme } from "../src/render/index";
+import { DEFAULT_THEME } from "@ufsm/editor/drawing";
 import { runExport } from "../src/export";
 import { HeadlessHost } from "../src/mcp/headless";
+
+// never the user's own settings.json: every drawing here reads the editor's settings from this folder
+const configDir = mkdtempSync(join(tmpdir(), "ufsm-config-"));
+process.env["UFSM_CONFIG_DIR"] = configDir;
 
 const repo = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
 const require = createRequire(import.meta.url);
@@ -90,6 +95,36 @@ describe("drawing headless", () => {
       await assert.rejects(runExport([model, "-o", join(dir, "d.gif")]), /\.svg or \.png/);
     } finally {
       console.log = log;
+    }
+  });
+
+  it("draws in the theme of the editor's settings.json, the default one without it", () => {
+    const doc = model("examples/dimmer.ufsm");
+    const settings = join(configDir, "settings.json");
+    const solarized = { name: "solarized", appearance: "system" as const, inputs: {} };
+    const fills = (svg: string) => new Set(svg.match(/#[0-9a-f]{6}\b/gi));
+    try {
+      assert.deepEqual(userTheme(), DEFAULT_THEME, "no settings file");
+      const plain = machineSvg(doc);
+      assert.equal(plain, machineSvg(doc, { theme: DEFAULT_THEME }));
+      assert.notDeepEqual(fills(machineSvg(doc, { theme: solarized })), fills(plain), "the themes differ");
+
+      writeFileSync(settings, JSON.stringify({ theme: { name: "solarized", appearance: "dark" }, zoom: 125 }));
+      assert.equal(userTheme().name, "solarized");
+      assert.equal(
+        machineSvg(doc),
+        machineSvg(doc, { theme: solarized }),
+        "the export colors: light, whatever the appearance",
+      );
+      assert.equal(userTheme({ UFSM_CONFIG_DIR: join(configDir, "nope") }), DEFAULT_THEME, "another folder");
+
+      writeFileSync(settings, "{ not json");
+      assert.deepEqual(userTheme(), DEFAULT_THEME, "a broken file");
+      assert.equal(machineSvg(doc), plain);
+      writeFileSync(settings, JSON.stringify({ theme: { name: "nope" } }));
+      assert.equal(machineSvg(doc), plain, "an unknown theme draws in the fallback");
+    } finally {
+      rmSync(settings, { force: true });
     }
   });
 

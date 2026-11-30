@@ -12,11 +12,11 @@ import { spawn } from "node:child_process";
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:net";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, isAbsolute, join } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { callTool } from "@ufsm/core/agent";
-import { EditorLink, editorEndpoint } from "../src/mcp/bridge";
+import { EditorLink, editorConfigDir, editorEndpoint } from "../src/mcp/bridge";
 import { HeadlessHost } from "../src/mcp/headless";
 
 const repo = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
@@ -81,7 +81,7 @@ async function mcp(env: Record<string, string>, requests: { method: string; para
   child.stderr.on("data", (d: Buffer) => (err += d.toString()));
   requests.forEach((r, i) => child.stdin.write(JSON.stringify({ jsonrpc: "2.0", id: i + 1, ...r }) + "\n"));
   child.stdin.end();
-  await new Promise((r) => child.on("close", r));
+  const code = await new Promise<number | null>((r) => child.on("close", r));
   const replies = out
     .trim()
     .split("\n")
@@ -93,7 +93,7 @@ async function mcp(env: Record<string, string>, requests: { method: string; para
           result: { content?: { text: string }[]; isError?: boolean; instructions?: string };
         },
     );
-  return { replies, err };
+  return { replies, err, code };
 }
 const call = (name: string, args: unknown = {}) => ({ method: "tools/call", params: { name, arguments: args } });
 
@@ -115,6 +115,32 @@ describe("ufsm mcp and the editor", () => {
     } finally {
       ed.server.close();
     }
+  });
+
+  it("--in fails when the editor cannot open the file", async () => {
+    const ed = await fakeEditor();
+    try {
+      const missing = join(mkdtempSync(join(tmpdir(), "ufsm-in-")), "missing.ufsm");
+      const { replies, err, code } = await mcp(
+        { UFSM_CONFIG_DIR: configDir(ed.port) },
+        [{ method: "ping" }],
+        ["--in", missing],
+      );
+      assert.equal(code, 1, err);
+      assert.match(err, /ufsm mcp: --in .*missing\.ufsm: /);
+      assert.deepEqual(replies, [], "no server without its machine");
+      assert.deepEqual(ed.seen, ["open"]);
+    } finally {
+      ed.server.close();
+    }
+  });
+
+  it("takes an empty APPDATA or XDG_CONFIG_HOME as unset", () => {
+    const win = editorConfigDir({ APPDATA: "" }, "win32");
+    const linux = editorConfigDir({ XDG_CONFIG_HOME: "" }, "linux");
+    assert.ok(isAbsolute(win) && win.endsWith(join("AppData", "Roaming", "se.blxt.ufsm")), win);
+    assert.ok(isAbsolute(linux) && linux.endsWith(join(".config", "se.blxt.ufsm")), linux);
+    assert.equal(editorConfigDir({ XDG_CONFIG_HOME: "/x" }, "linux"), join("/x", "se.blxt.ufsm"));
   });
 
   it("works headless when no editor listens, and says so", async () => {
