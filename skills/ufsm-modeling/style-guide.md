@@ -33,7 +33,9 @@ new state is 160×80 and grows for a long name or for its entry and exit lines. 
    when the entry must skip the default, such as a fresh start that must not resume through history.
 7. **Keep a region small.** Up to about seven states per region reads well. A bigger region or deeper nesting goes on
    its own sheet: `region.set {"region": "...", "own_sheet": true}`. Its state then shows a marker and the contents get a
-   sheet of their own.
+   sheet of their own. Do this before the layout, and also when everything would fit on one sheet: a region that
+   holds most of the machine's lines reads better on a sheet of its own, and the regions left behind get room to
+   spread.
 8. **Orthogonal regions are stacked top to bottom.** Each has its own initial state and a name saying what it does
    (`Motor`, `Display`).
 9. **Use an internal transition, not a self-transition,** for a reaction that should not exit and re-enter the state
@@ -109,7 +111,8 @@ state entered from a composite or from several states on the same event goes bel
 Its reply says, per sheet, how big the drawing is against the paper's drawing area and whether it fits. When a sheet
 still does not fit, the reply names what would: put the widest composite on its own sheet
 (`region.set {"region": "Established", "own_sheet": true}`) or take a bigger paper (`machine.set {"paper": "A3"}`),
-then run `layout.region {}` again. The layout never changes the paper or the sheets itself.
+then run `layout.region {}` again. The layout never changes the paper or the sheets itself, so decide the sheets first
+(rule 7): a dense region on its own sheet before the layout, even when the reply says the sheet fits.
 
 After the layout, fix what remains by hand. The layout pins some line ends (lanes, straight parallel lines); after
 moving a state, `vertex.move`'s reply names the lines that kept pinned ends: `transition.layout {"transition": "t4",
@@ -143,6 +146,27 @@ What a person changes after the layout, measured on a 26-state machine they touc
 - **Siblings in a row share their size**, and states in a column their width.
 - **Self-transition or internal transition.** An internal transition draws no loop, but it is not the same: it runs no
   exit and entry actions. Keep the loop when those actions do the work (asking again, restarting a timer).
+
+On a second machine (29 vertices, 48 lines in four orthogonal regions, one of them with nine states and two nested
+composites), laid out on A2 where everything fit, a person's touch-up took straight lines from 23 to 31 of 48, jogs from
+14 to 3, corners from 49 to 27, crossings from 17 to 14 and readability warnings from 19 to 1, for an eighth more line.
+What they did, beyond the above:
+
+- **The dense region on a sheet of its own first.** The region with most of the lines went to its own sheet although
+  the sheet had room (rule 7). Everything else followed from the space that gave.
+- **Spare height to the regions.** On the sheet left behind, the small orthogonal regions got taller bands and their
+  states more space between them, rather than the tightest packing.
+- **A hub as tall as its lines.** A state that many lines meet (an idle state, a "nothing pending" state) was made two
+  to three times taller, so that each line meets its side at a height of its own and runs straight: about 40 units of
+  side per line with its label.
+- **A composite with a there-and-back to each child** (Idle to Opening and back, Idle to Closing and back) stands right
+  of the state, its children level with it, so the four lines are straight and run two by two, each label above its own
+  line.
+- **Outcomes along one lane.** Two lines from one composite to the same error state leave its bottom and run together
+  along a lane below the row, rather than across the region.
+- **Labels next to their source, off every border.** A label half across a composite's border was moved out, or the
+  composite grown to take it.
+- **Notes out of the way**, never over a state.
 
 ## Looking at it
 
