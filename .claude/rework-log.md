@@ -872,3 +872,7 @@ Measured over the 21 valid legacy models (864 KB):
   three long lines pinned by hand as the others on that sheet. tests/traces/editor.json: the split keys step by step,
   derived by hand. Not run: the browser check (its `s` for save is now `Control+s`, and it has new checks for
   `s v r`, `s h u` and Esc that have never run) and the real UI.
+- 2026-12-02 Split keys changed to `s r u`, `s r d`, `s r l`, `s r r` (Jonas: the keys follow the menu text, Split Region
+  Up): editor.ufsm's Split is now {What, Region} (`r`, then the side; the second `r` of `s r r` is "right"), rebuilt
+  by the same script from the model before the first split keys; hints, menu key labels, Properties text, KEYMAP.md,
+  the trace and the browser check (`s r r`, `s r u`; still never run) follow.
