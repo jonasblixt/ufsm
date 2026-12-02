@@ -152,6 +152,11 @@ the generated code. Status refers to the new implementation.
       C/Python/TS/Rust APIs (traces + random models with timers in every differential pass), CLI (`run`, `info`, `list`),
       editor (action block, Properties › Timers, Edit › Add Timer, clipboard, search, simulator Timers with Fire), docs incl.
       the Zephyr example in backend-c.md (2026-10-11)
+- [x] Timers whose time the application sets (decisions log 2026-12-02): `"after": "app"` / `"every": "app"` in format
+      v1 (schema, reader, writer, check), traces `start:retry(app)`, 0 ms through the flat tables, IR and all seven
+      backends (API docs say it when the model has one), action block names every timer (`travel (20 s) → eTimeout`,
+      `retry → eRetry`), Properties › Timers "set by the application", `timer.add` in the MCP, docs, test_timers_app
+      model and trace, random models with them in every differential pass (2026-12-02)
 - [ ] Timers follow-ups: Jonas to review the generated APIs (C and Python reviewed 2026-10-12; `npm run ufsm -- generate c tests/models/test_timers.ufsm -o build
       --debug-info`, also python/ts/rust) and try Properties › Timers and the simulator's Fire in `npm run dev`; an `e` key for
       Add Timer (needs editor.ufsm and a regenerated editor-fsm.ts); reorder timers in Properties (as for other lists);
@@ -221,8 +226,14 @@ tested behaviour (unit tests, traces of the editor model, headless browser check
       navigation of the menus (Alt, arrows)
 - [x] E4 Create/delete: palette tools and the old `a` + key map (state, region, transition, initial, final, histories,
       fork, join, terminate, bend point), delete with cascade, copy/cut/paste (Ctrl+c/x/v), id generation (2026-10-09)
-- [ ] E4 follow-ups: Jonas to try it in `npm run dev`; reconnect a transition end to another vertex by dragging it (E3's
-      end handles only slide along the same vertex); the system clipboard (JSON text) so fragments survive a restart and
+- [x] Move a transition's end to another vertex (Jonas 2026-12-02, decisions log): core `cannotReconnect` /
+      `reconnectTransition`, the end handle's drag (slides near its own vertex's outline, moves beyond it; target
+      outlined, reason in the status line), agent `transition.set {from, to}` (2026-12-02)
+- [ ] Reconnect follow-ups: Jonas to try it in `npm run dev` (the 10 px keep distance, `RECONNECT_KEEP_PX` in hit.ts;
+      nested states, a child close to its parent's border); the browser check has no checks for it (no Playwright on
+      the machine used); From/To pickers in Properties; a free route dropped without bend points keeps its other end
+      where it was (not re-aimed along the centre line as a new straight transition is)
+- [ ] E4 follow-ups: Jonas to try it in `npm run dev`; the system clipboard (JSON text) so fragments survive a restart and
       reach other windows; macOS: its "delete" key sends Backspace (up one level), so Delete needs fn+Delete or the
       Edit menu (make Backspace delete when something is selected, on macOS only?); delete a region from the canvas
       (today only via Properties); a region added to a nested state can stick out of its parent band (grow ancestors
@@ -290,7 +301,16 @@ tested behaviour (unit tests, traces of the editor model, headless browser check
       browser); every sheet at once (one file per sheet, or a multi-page PDF); a "colors as the editor" choice; text as
       outlines or embedded fonts (today the viewer's fonts: monospace advances other than the editor's widen or narrow
       action lines a little); export from the CLI (needs a text measure without a canvas)
-- [ ] E7 Polish: export PDF/print, Tauri hardening (CSP; dialog-picked paths only is done: fs plugin, 2026-10-10),
+- [x] Print (Jonas 2026-12-02, decisions log): File › Print… sends every sheet of the machine to the system's print
+      dialog, one page each (the SVG export's drawing with the frame, on white paper, as images in `#print-root`; print
+      media shows nothing else), `@page` at the model's paper size without margins, scaled to fit other paper; the
+      shell's `print_window` opens the dialog; PDF through the dialog's own "save as PDF" (2026-12-02)
+- [ ] Print follow-ups: Jonas to try it in `npm run dev` (WebView2's dialog: pages, a real printer with A4 paper, Save
+      as PDF); macOS and Linux not tried (the shell prints natively there: WKWebView and WebKitGTK may ignore `@page`
+      size, so pick landscape in the dialog; on macOS the pages stay in the window until the next print); no key
+      (Ctrl+P is the search, as in VS Code); print only the sheet shown or a selection?; `ufsm export` to PDF from the
+      CLI; a CSP later must allow `img-src blob:`
+- [ ] E7 Polish: Tauri hardening (CSP; dialog-picked paths only is done: fs plugin, 2026-10-10),
       autosave/recovery
 - [x] Updates after VS Code (decisions log 2026-10-14): tauri-plugin-updater behind the shell's `update_*` commands,
       `latest.json` from the newest GitHub release, checked 10 s after start and every 6 h (`updates: "auto"`) or only on
@@ -351,7 +371,26 @@ tested behaviour (unit tests, traces of the editor model, headless browser check
       or frame takes the region under its top-left corner (vertices still do not); a frame does not move its contents (lasso them);
       a note's `{id}` is not clickable on the canvas (Properties › Refers to jumps); `{id}` only completes by hand (a
       picker?); arrows have no bend points; print/export will need the note color in the light print palette
-
+- [x] M-SPLIT Regions side by side (decisions log 2026-12-02): `split` on a state in format v1 (a tree of `rows` and
+      `cols`, sizes on the items; schema, reader, canonical writer, design rule `split-regions`), geometry over the tree
+      (`regionTree`, `regionBoxes`, `regionDividers`), edits (`splitRegion`, `addRegion {side}`, `moveDivider`, resize,
+      action block, delete with collapsing, copy/paste, off-page, `growRegion`/`setRegionSize`, make room), automatic
+      layout sizes a composite by its tree, editor (vertical dividers, a drag where two dividers meet moves both), agent commands (`region.add
+      {side, beside}`, `region.set {width}`), docs, `test/split.test.ts` (2026-12-02)
+- [x] M-SPLIT second round (Jonas 2026-12-02, decisions log): a state's region can be selected (second click inside
+      the selected state; outline, Esc back to the state, Delete, Properties, `e O`, status line); Add › Region Below /
+      Above / to the Left / to the Right act on the state, Split Region Left / Right / Up / Down on the selected region
+      (`s r u`, `s r d`, `s r l`, `s r r`; state Split in editor.ufsm, plain `s` no longer saves); core sides
+      `above` and `left`, a split halves the region (2026-12-02)
+- [ ] M-SPLIT follow-ups: Jonas to try it in `npm run dev` and then decide whether "the tree read top-down, left to
+      right is document order" becomes a checked rule (it holds by construction today); the browser check was not run
+      (no Playwright on the machine used: its new checks for selecting and splitting a region have never run) and has
+      no checks for dragging a vertical divider; no command for the level between a state and one region (a column
+      beside two of three rows: select several regions and split the group?); regions are not listed in the explorer
+      tree and Problems › jump still selects a region's state; keys for Region Above / Left / Right; rearranging existing regions (move one beside another: skipped on
+      purpose for the first version); Properties › Add region only adds below; the automatic layout keeps the tree it
+      finds (it could put regions side by side itself to fit the paper); `sizeLeaf` in auto-layout (a state whose regions are all off-page) still sizes them
+      as a stack
 ### Phase V — verifier (decisions log 2026-10-11)
 - [ ] V1 Outer search in core (`analysis/` or similar; boundaries test updated): configuration + history graph over the
       flat-table or IR runner with a branching guard oracle; inner per-macrostep search for livelock and queue size; state
@@ -438,6 +477,13 @@ Goal (Jonas): an experience like SolidCraft's MCP, and diagrams that agents draw
       drawing) with tests/traces/jota.json, and a ratchet test against it; `compare` tool (the open machine against a
       file or git revision, behaviour first) and a stale-server notice (subagent); skill: keep a trace beside a model
       and replay it after every change, a polish step, compare after a person's touch-up; style guide: Polishing
+- [x] A4f (2026-12-01, from docs/layout-feedback-2026-12-01.md): the skill asks for dense regions on their own sheet
+      before the layout and polishes in the order of effect, each step with its command; `region.set {height}` for a
+      band, `vertex.move` on notes and frames, `inspect_machine` with bands, notes (over a state: marked) and line
+      counts per sheet
+- [ ] A4f follow-ups: what layout.region could do itself (the feedback doc's list: own sheets for dense regions, spare
+      height to bands, hubs sized to their lines, labels off borders, notes moved); try the skill on the controller
+      machine of the feedback (not in the repo) and compare with the person's touch-up
 - [ ] A4d/A4e follow-ups: the straightening's guard (each vertex keeps its side of every sibling) also refuses moves a
       person makes (Committing down level with a state inside Waiting): narrow it to the siblings it could pass; jota's
       ratchet stands at 40 straight, 5 jogs, 3 crossings, 6 findings against the person's 45, 3, 0, 0;
@@ -460,8 +506,20 @@ Goal (Jonas): an experience like SolidCraft's MCP, and diagrams that agents draw
       `.ufsm-setup.bak` before the last check and never overwritten, BOM kept, Store/APPDATA Claude Desktop folder by
       which has a config; server survives malformed lines and answers ping/initialize outside the queue; headless
       generated names checked and saves atomic
+- [x] A6 Working at the same time (Jonas 2026-12-02, decisions log): the status bar's marker is a green dot and "MCP",
+      pulsing while an agent works and blinking while a call runs; tools `begin_work {what}` / `end_work` (any call
+      starts the work, it ends on `end_work`, after 2 min without a call, or when the last agent disconnects); what
+      the user changed between two of the agent's calls is told with the next reply (as compare words it), and an
+      editing call (`batch`, `call_command`, `undo`, `redo`) is refused once; skill section "Working beside the
+      user", server instructions, docs/mcp.md (2026-12-02)
+- [ ] A6 follow-ups: Jonas to try it in `npm run dev` with Claude (does it call `begin_work`/`end_work`; is 2 min
+      (`WORK_IDLE_MS`) right for the pauses between its calls; the pulse and the blink told apart); the browser check's
+      9 new checks have never run (no Playwright on the machine used); nothing warns the user at the moment of
+      editing while an agent works (only the marker and its tooltip); the work is one state for all connected agents;
+      a user's change during a call that is still running (a screenshot) is not noticed
 - [ ] A5 follow-ups: Jonas to check `setup` against the clients (CLAUDE_CONFIG_DIR handling, Claude Desktop's MSIX
-      folder) and try the Agent marker in `npm run dev`; setup registers the absolute node path (re-run after a Node
+      folder) and try the marker in `npm run dev` (a green dot and "MCP" since 2026-12-02, blinking while a call runs;
+      its two browser checks have not run); setup registers the absolute node path (re-run after a Node
       upgrade); VS Code Insiders and profiles are not covered
 
 ### Open questions
@@ -552,6 +610,9 @@ Goal (Jonas): an experience like SolidCraft's MCP, and diagrams that agents draw
   font, so a label near the edge can be reported a little early or late. test_external_transitions has one such
   finding (t6's label past the right edge; the converted file stays as it is). The title block is drawn under the diagram, so a state over it hides it
   (and gets a `title-block` warning).
+- Print: the dialog's own options decide the rest (Chromium's "Background graphics" does not matter: the pages are
+  images). A theme whose state fill differs from its paper prints states tinted; only colors equal to the theme's
+  paper turn white.
 
 ## 9. Handy facts
 - Old generator CLI: `ufsm-generate c --sq_length 16 <model> <outdir>` (subcommand before positionals). Run without installing by stubbing `importlib.metadata.version`.

@@ -140,7 +140,7 @@ export interface IrTimer {
   id: Id;
   /** The timer's name (an identifier, unique among the timers). */
   name: string;
-  /** Duration in ms (1 .. 2^32-1). */
+  /** Duration in ms (1 .. 2^32-1), or 0 when the application sets the time (`"app"`): the start passes 0. */
   ms: number;
   periodic: boolean;
   /** Index into `events` of the event to send on expiry. */

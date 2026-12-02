@@ -73,7 +73,7 @@ export interface SemTimer {
   /** Position in `Structure.timers`: states in document order, then list order. The generated timer enum's value. */
   index: number;
   state: SemVertex;
-  /** Duration in ms. */
+  /** Duration in ms; 0 when the application sets the time. */
   ms: number;
   periodic: boolean;
   /** The event the application sends when the timer expires. */

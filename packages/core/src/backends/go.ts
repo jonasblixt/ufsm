@@ -38,6 +38,7 @@ import {
   type Lines,
   type Prepared,
   type Printed,
+  timerDurationComment,
 } from "./common";
 
 export interface GoOptions extends CommonOptions {
@@ -545,10 +546,7 @@ function goTypes(ctx: GoContext, w: Lines): void {
     enumeration(
       "Timer",
       "Timer numbers. A timer is started when its state is entered and stopped when it is left.",
-      ir.timers.map((t, i) => [
-        timerConst[i]!,
-        `${t.name}: ${t.periodic ? "every" : "after"} ${t.ms} ms -> ${ir.events[t.event]!.name}`,
-      ]),
+      ir.timers.map((t, i) => [timerConst[i]!, `${t.name}: ${timerDurationComment(t)} -> ${ir.events[t.event]!.name}`]),
     );
     line(0, "");
     line(0, `var timerEvents = [...]Event{${ir.timers.map((t) => constant.get(ir.events[t.event]!.id)).join(", ")}}`);
@@ -597,6 +595,7 @@ function goHandler(ctx: GoContext, w: Lines): void {
   if (hasTimers) {
     line(1, "// TimerStart starts a timer: it expires once, or every ms until stopped (the");
     line(1, "// handler re-arms it). On expiry, pass timer.Event() to Process.");
+    if (ctx.hasAppTimers) line(1, "// ms is 0 for a timer whose time the application sets: look it up by the timer.");
     line(1, "TimerStart(timer Timer, ms uint32, periodic bool)");
     line(1, "// TimerStop stops a timer; it does nothing if the timer is not running. No expiry");
     line(1, "// of the earlier start should follow.");

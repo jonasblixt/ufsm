@@ -733,10 +733,10 @@ check(
   JSON.stringify([nd.machine.root.states, await newTabs()]),
 );
 if (shots) await page.screenshot({ path: `${shots}/new.png` });
-const [dln] = await Promise.all([page.waitForEvent("download"), page.keyboard.press("s")]);
+const [dln] = await Promise.all([page.waitForEvent("download"), page.keyboard.press("Control+s")]);
 const savedNew = JSON.parse(readFileSync(await dln.path(), "utf8"));
 check(
-  "S saves it (the browser build downloads untitled3.ufsm) and it is clean again",
+  "Ctrl+S saves it (the browser build downloads untitled3.ufsm) and it is clean again",
   dln.suggestedFilename() === "untitled3.ufsm" &&
     savedNew.name === "untitled3" &&
     savedNew.machine.root.states.length === 1 &&
@@ -1064,6 +1064,36 @@ await page.click(".panel-body .add >> text=Add region");
 check("Properties › Add region adds another", (await regionsOf("s5")) === 2);
 await page.click(".panel-body .remove");
 check("the × next to a region deletes it", (await regionsOf("s5")) === 1);
+// splitting: s, the direction, the side; the new region is selected, Esc goes back to its state
+await page.keyboard.press("s");
+check("s starts the split mode", /r split region/.test(await U("status")), await U("status"));
+await page.keyboard.press("r");
+await page.keyboard.press("r");
+{
+  const s5v = verticesOf(await J()).find((v) => v.id === "s5");
+  const sel = await U("selectedIds");
+  check(
+    "s r r splits the selected state's only region; the new region comes after it and is selected",
+    s5v.regions.length === 2 && sel.length === 1 && sel[0] === s5v.regions[1].id,
+    JSON.stringify([s5v.regions, sel]),
+  );
+  check("the Properties tab shows the region", (await $text(".pheader .kind")) === "Region");
+  await page.keyboard.press("s");
+  await page.keyboard.press("r");
+  await page.keyboard.press("u");
+  const after = verticesOf(await J()).find((v) => v.id === "s5");
+  check(
+    "s r u splits the selected region upwards: the new one comes before it",
+    after.regions.length === 3 && after.regions[2].id === s5v.regions[1].id,
+    JSON.stringify(after.regions),
+  );
+  await page.keyboard.press("Escape");
+  check("Esc goes from the region to its state", (await U("selectedIds")).join() === "s5");
+  await U("undo");
+  await U("undo");
+  await U("select", ["s5"]);
+  check("both splits are undone", (await regionsOf("s5")) === 1);
+}
 await page.click('.tool[data-tool="region"]');
 await page.mouse.click(...(await center(s1)));
 check(
@@ -1347,6 +1377,25 @@ check(
 );
 await page.keyboard.press("Escape");
 await page.selectOption('select[aria-label="Unit"]', "min");
+await page.selectOption('select[aria-label="Unit"]', "app");
+tms = (await vtx("s5")).timers;
+check(
+  "the unit list's last choice leaves the time to the application: no count, no unit",
+  JSON.stringify(tms) === JSON.stringify([{ id: tms[0].id, name: "travel", every: "app", event: evTimeout }]) &&
+    (await page.locator('input[aria-label="Duration"]').count()) === 0 &&
+    (await page.locator('details.internal > summary:has-text("travel(") code').textContent()) ===
+      "travel(every app, eTimeout)",
+  JSON.stringify(tms),
+);
+await page.selectOption('select[aria-label="Unit"]', "min");
+tms = (await vtx("s5")).timers;
+check(
+  "...and a unit picked after it gives the timer a duration again: 1 of it",
+  JSON.stringify(tms) === JSON.stringify([{ id: tms[0].id, name: "travel", every: 1, unit: "min", event: evTimeout }]),
+  JSON.stringify(tms),
+);
+await page.fill('input[aria-label="Duration"]', "20");
+await page.keyboard.press("Enter");
 await U("select", ["s2"]);
 await page.fill('input[aria-label="Region name"] >> nth=0', "Upper");
 await page.keyboard.press("Enter");
@@ -2094,11 +2143,12 @@ await U(
   const kb = await scale();
   let ab = await AB();
   check(
-    "the action block wraps entry and exit lists to the state's width and packs the timers",
-    ab.rows.length === 9 &&
-      ab.height === 190 &&
+    "the action block wraps entry and exit lists to the state's width, a timer per line when two named ones do not fit",
+    ab.rows.length === 10 &&
+      ab.height === 210 &&
       ab.rows[1].continued &&
-      ab.rows[5].segments.length === 2 &&
+      ab.rows[5].segments.length === 1 &&
+      ab.rows[5].segments[0].text === "travel (2 s) → eTimeout" &&
       !ab.hiddenMarker,
     JSON.stringify(ab.rows.map((r) => r.segments.map((g) => g.text))),
   );
@@ -2135,12 +2185,12 @@ await U(
   let grip = (await handles()).find((h) => h.kind === "actions");
   check(
     "a selected state has a handle on the bottom line of its action block",
-    !!grip && Math.abs(grip.screen[1] - (await w2s(0, 40 + 30 + 190))[1]) < 1,
+    !!grip && Math.abs(grip.screen[1] - (await w2s(0, 40 + 30 + 210))[1]) < 1,
     JSON.stringify(await handles()),
   );
   await page.mouse.move(grip.screen[0] - 60 * kb, grip.screen[1]);
   check("...that grabs along the whole line", (await cursor()) === "ns-resize", await cursor());
-  await drag([grip.screen[0] - 60 * kb, grip.screen[1]], [grip.screen[0] - 60 * kb, grip.screen[1] - 96 * kb]);
+  await drag([grip.screen[0] - 60 * kb, grip.screen[1]], [grip.screen[0] - 60 * kb, grip.screen[1] - 116 * kb]);
   ab = await AB();
   let dia = await layout();
   check(
@@ -2157,7 +2207,7 @@ await U(
   );
   check(
     "...the first region band takes the room, the separator below it stays",
-    dia.regions.r1.h === 250,
+    dia.regions.r1.h === 270,
     JSON.stringify(dia.regions),
   );
   check(
@@ -2221,7 +2271,7 @@ await U(
   await page.waitForTimeout(100);
   check(
     "a double-click on the handle makes the block automatic again",
-    (await layout()).states.s2.actionsHeight === undefined && (await AB()).height === 190,
+    (await layout()).states.s2.actionsHeight === undefined && (await AB()).height === 210,
     JSON.stringify((await layout()).states.s2),
   );
   if (shots) await page.screenshot({ path: `${shots}/action-block.png` });
@@ -3750,6 +3800,57 @@ await page.evaluate(() => localStorage.removeItem("ufsm.searchRecent"));
   check("...and says so", /Exported dimmer\.svg/.test(await U("status")), await U("status"));
   await page.locator("input.export-frame").check();
   check("ticking it in Settings includes the frame again", !/exportFrame/.test(await U("settings")));
+
+  // File › Print: one page per sheet in the print root, the only thing print media shows
+  const job = await U("printJob");
+  check(
+    "a print job is the A3 sheet with its frame, on white paper",
+    job.width === 1190 &&
+      job.height === 842 &&
+      job.pages.length === 1 &&
+      /viewBox="0 0 2380 1684"/.test(job.pages[0]) &&
+      /<rect x="0" y="0" width="2380" height="1684" fill="#ffffff"\/>/.test(job.pages[0]),
+    JSON.stringify([job.width, job.height, job.pages.length]),
+  );
+  await page.evaluate(() => {
+    window.__printed = 0;
+    window.print = () => void window.__printed++;
+  });
+  await page.click(".menu-label >> text=File");
+  await page.click('.menu-item:has-text("Print…")');
+  await page.waitForFunction(() => window.__printed === 1);
+  const mounted = () =>
+    page.evaluate(() => {
+      const root = document.getElementById("print-root");
+      const shown = (e) => getComputedStyle(e).display !== "none";
+      const img = root.querySelector("img.print-page");
+      return {
+        pages: root.querySelectorAll("img.print-page").length,
+        loaded: img ? [img.naturalWidth, img.naturalHeight] : null,
+        box: img ? [img.getBoundingClientRect().width, img.getBoundingClientRect().height] : null,
+        page: root.querySelector("style")?.textContent ?? null,
+        root: shown(root),
+        window: [...document.body.children].filter((e) => e !== root && shown(e)).length,
+      };
+    });
+  const onScreen = await mounted();
+  check(
+    "File › Print… opens the print dialog with the page loaded, asking for the model's paper",
+    onScreen.pages === 1 && onScreen.loaded?.[0] > 0 && onScreen.page === "@page { size: 1190pt 842pt; margin: 0; }",
+    JSON.stringify(onScreen),
+  );
+  check("...the pages do not show in the window", !onScreen.root && onScreen.window > 0, JSON.stringify(onScreen));
+  await page.emulateMedia({ media: "print" });
+  const onPaper = await mounted();
+  check(
+    "...and are all that print media shows, as wide as the page and no taller",
+    onPaper.root && onPaper.window === 0 && onPaper.box[0] > 1300 && onPaper.box[1] > 0 && onPaper.box[1] <= 900,
+    JSON.stringify(onPaper),
+  );
+  if (shots) writeFileSync(`${shots}/print.pdf`, await page.pdf({ preferCSSPageSize: true }));
+  await page.emulateMedia({ media: "screen" });
+  await page.evaluate(() => window.dispatchEvent(new Event("afterprint")));
+  check("...taken out again when the dialog closes", (await mounted()).pages === 0);
   await U(
     "closeTab",
     (await U("tabs")).findIndex((t) => t.active),
@@ -3859,6 +3960,15 @@ await page.evaluate(() => localStorage.removeItem("ufsm.searchRecent"));
   await U("select", [off]);
   const seen = text(await U("agentCall", "inspect_machine"));
   check(
+    "agent: the marker blinks after a call",
+    (await page.locator("#agents-status.busy").count()) === 1 &&
+      (await page.locator("#agents-status").textContent()).trim() === "MCP",
+  );
+  await page.waitForFunction(() => !document.getElementById("agents-status").classList.contains("busy"), null, {
+    timeout: 5000,
+  });
+  check("agent: the marker stops blinking when the calls are over", true);
+  check(
     "agent: inspect_machine sees the editor's machine and the user's selection",
     /machine "lamp"/.test(seen) && /selected in the editor: Off/.test(seen) && /mode: the uFSM editor/.test(seen),
     seen,
@@ -3880,6 +3990,38 @@ await page.evaluate(() => localStorage.removeItem("ufsm.searchRecent"));
   if (shots) writeFileSync(`${shots}/agent-screenshot.png`, Buffer.from(img.data, "base64"));
   const sim = text(await U("agentCall", "simulate", { events: ["eSwitch"] }));
   check("agent: simulate runs the editor's machine", /active: On/.test(sim), sim);
+  check("agent: any call marks the agent as working", (await U("agentWorking")) === "");
+  const begun = await U("agentCall", "begin_work", { what: "adding a state" });
+  check(
+    "agent: begin_work says what the agent works on (marker, status line)",
+    !begun.isError &&
+      (await U("agentWorking")) === "adding a state" &&
+      (await page.locator("#agents-status.working").count()) === 1 &&
+      /Agent: working on: adding a state/.test(await U("status")),
+    text(begun),
+  );
+  await U("redo"); // the user changes the machine while the agent works (Off's entry actions come back)
+  const setEntry = { id: "state.set", params: { state: "Off", entry: ["lamp_off"] } };
+  const stale = await U("agentCall", "call_command", setEntry);
+  check(
+    "agent: an edit sent after the user's own change is refused once and says what the user changed",
+    stale.isError === true &&
+      /nothing was changed/.test(text(stale)) &&
+      /the user changed the machine since your last call/.test(text(stale)) &&
+      /dim/.test(text(stale)) &&
+      /"dim"/.test(await U("serialize")),
+    text(stale),
+  );
+  const retried = await U("agentCall", "call_command", setEntry);
+  check("agent: ...and runs when sent again", !retried.isError, text(retried));
+  const ended = await U("agentCall", "end_work");
+  check(
+    "agent: end_work ends the work",
+    !ended.isError &&
+      (await U("agentWorking")) === undefined &&
+      (await page.locator("#agents-status.working").count()) === 0,
+    text(ended),
+  );
 
   // A save over a file open in another tab. The browser build keeps no paths, so the controller runs here on a small
   // workspace whose tabs have paths (bundled on its own, with the same stubs); its files only record the save.

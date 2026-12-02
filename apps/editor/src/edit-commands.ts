@@ -15,7 +15,9 @@ import {
   regionAt,
   setBarOrientation,
   setOffPage,
+  splitRegion,
   toSRoute,
+  type RegionSide,
 } from "@ufsm/core/edit";
 import { edgeGeometry, type Point } from "@ufsm/core/diagram";
 import type { App } from "./app";
@@ -27,9 +29,20 @@ export interface EditCommands {
   copySelection(): boolean;
   cutSelection(): void;
   pasteClipboard(): void;
-  addRegionTo(stateId: string): void;
-  /** Add › Region: a region for the selected state, else arm the region tool. */
-  addRegionOrTool(): void;
+  /** Add a region along a side of a state (default "below"): a row or a column next to everything the state has. */
+  addRegionTo(stateId: string, side?: RegionSide): void;
+  /**
+   * Add › Region Below / Above / to the Left / to the Right: for the selected state, or the state of the selected
+   * region. With neither, "below" arms the region tool and the others say what to select.
+   */
+  addRegionOrTool(side?: RegionSide): void;
+  /**
+   * Split Region Left / Right / Up / Down: the selected region (or the selected state's only region) is split and the
+   * new region, on `side` of it, is selected.
+   */
+  splitSelectedRegion(side: RegionSide): void;
+  /** The region the split commands act on, if any. */
+  splitTarget(): string | undefined;
   /** Add a bend point to the selected transition: at the pointer when it is over the canvas, else mid-route. */
   addBendPointToSelected(): void;
   /** Selected transitions with free routes. */
@@ -38,7 +51,10 @@ export interface EditCommands {
   convertToS(): void;
   /** Turn the selected fork or join bar. */
   turnBar(): void;
-  /** Put the region under the pointer (or the selected state's only region) on its own sheet, or back inline. */
+  /**
+   * Put the selected region on its own sheet, or back inline; with a state selected its region under the pointer, or
+   * its only region.
+   */
   toggleOffPage(): void;
 }
 
@@ -82,7 +98,15 @@ export function createEditCommands(app: App): EditCommands {
     return true;
   };
 
-  const addRegionTo = (stateId: string): void => ws.edit((x) => void addRegion(x, stateId));
+  const addRegionTo = (stateId: string, side: RegionSide = "below"): void => {
+    ws.edit((x) => void addRegion(x, stateId, { side }));
+  };
+
+  const splitTarget = (): string | undefined => {
+    const v = ws.single();
+    const only = v?.kind === "state" && v.regions?.length === 1 ? v.regions[0]!.id : undefined;
+    return ws.singleRegion()?.region.id ?? only;
+  };
 
   const freeRoutesSelected = (): string[] => {
     const d = ws.active;
@@ -113,10 +137,30 @@ export function createEditCommands(app: App): EditCommands {
       ws.select(ids);
     },
     addRegionTo,
-    addRegionOrTool: () => {
+    addRegionOrTool: (side = "below") => {
       const v = ws.single();
-      if (v?.kind === "state") addRegionTo(v.id);
-      else app.pickTool("region");
+      const owner = v?.kind === "state" ? v : ws.singleRegion()?.owner;
+      if (owner) addRegionTo(owner.id, side);
+      else if (side === "below") app.pickTool("region");
+      else ws.say("Select the state to add a region to.");
+    },
+    splitTarget,
+    splitSelectedRegion: (side) => {
+      const id = splitTarget();
+      if (!id) {
+        const v = ws.single();
+        ws.say(
+          v?.kind !== "state"
+            ? "Select the region to split: click a state, then inside one of its regions."
+            : v.regions?.length
+              ? "Click the region to split first (a click inside the selected state selects a region)."
+              : `${v.name} has no regions (Add › Region Below gives it one).`,
+        );
+        return;
+      }
+      let made: string | undefined;
+      ws.edit((x) => void (made = splitRegion(x, id, { side })));
+      if (made) ws.select([made]);
     },
     addBendPointToSelected: () => {
       const id = ws.singleTransition();
@@ -145,16 +189,18 @@ export function createEditCommands(app: App): EditCommands {
       ws.edit((x) => setBarOrientation(x, v.id, !horizontalNow));
     },
     toggleOffPage: () => {
-      const v = ws.single();
+      const picked = ws.singleRegion();
+      const v = picked?.owner ?? ws.single();
       const d = ws.active;
       if (!d || v?.kind !== "state") return;
       const regions = v.regions ?? [];
-      // the region under the pointer, else the state's only region
+      // the selected region, else the one under the pointer, else the state's only region
       const p = app.canvas.worldAt(app.input.x, app.input.y);
       const hit = app.input.over ? hitTest(d.index, d.sheet, p.x, p.y).region : undefined;
-      const r = regions.find((x) => x.id === hit?.id) ?? (regions.length === 1 ? regions[0] : undefined);
+      const r =
+        picked?.region ?? regions.find((x) => x.id === hit?.id) ?? (regions.length === 1 ? regions[0] : undefined);
       if (!r) {
-        ws.say(regions.length ? "Point at the region to put on its own sheet (e O)." : `${v.name} has no regions.`);
+        ws.say(regions.length ? "Select the region to put on its own sheet (e O)." : `${v.name} has no regions.`);
         return;
       }
       const off = d.index.doc.diagram?.regions[r.id]?.offPage === true;

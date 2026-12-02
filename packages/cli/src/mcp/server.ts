@@ -18,7 +18,8 @@ const PROTOCOLS = ["2025-06-18", "2025-03-26", "2024-11-05"];
 
 export const INSTRUCTIONS = `uFSM draws hierarchical state machines (UML statecharts) and generates code from them (C, C++, C#, Python, TypeScript, Rust, Go).
 Start: call skill_reference {} for the workflow and skill_reference {"file": "style-guide.md"} before building or restyling a machine. Then inspect_machine to see what is open.
-Build in a few batch calls (all or nothing; a failing step names itself). Name things instead of computing coordinates: elements by id or path (On/Dimming), declarations by name (declared on first use), placement with right_of/below. After each batch read the problems it reports, simulate to check the behaviour, and screenshot to judge how the diagram reads.`;
+Build in a few batch calls (all or nothing; a failing step names itself). Name things instead of computing coordinates: elements by id or path (On/Dimming), declarations by name (declared on first use), placement with right_of/below. After each batch read the problems it reports, simulate to check the behaviour, and screenshot to judge how the diagram reads.
+The user may be watching in the editor and can edit too: call begin_work before the first change of a piece of work and end_work when you are done or stop to ask something. A reply that ends with a note that the user changed the machine means what you knew is out of date: inspect_machine, then go on from what is there.`;
 
 interface Request {
   jsonrpc: "2.0";

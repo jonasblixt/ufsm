@@ -394,6 +394,39 @@ describe("timers in the format", () => {
       assert.throws(() => parseV1(JSON.stringify(count)), /every/, String(bad));
     }
   });
+  it('take "app" for a time the application sets: no unit, 0 ms, labelled by name', () => {
+    const doc = withTimers();
+    const a = doc.machine.root.states[1]!;
+    assert.ok(a.kind === "state");
+    a.timers = [
+      { id: "tm1", name: "retry", after: "app", event: "ev1" },
+      { id: "tm2", name: "poll", every: "app", event: "ev1" },
+    ];
+    const text = serializeV1(doc);
+    assert.match(text, /\{ "id": "tm1", "name": "retry", "after": "app", "event": "ev1" \}/);
+    assert.deepEqual(parseV1(text), doc);
+    assert.deepEqual(a.timers.map(timerMs), [0, 0]);
+    const index = indexV1(doc);
+    assert.deepEqual(
+      a.timers.map((t) => timerLabel(index, t)),
+      ["t/retry(app, e1)", "t/poll(every app, e1)"],
+    );
+    assert.deepEqual(
+      checkV1(doc).filter((d) => d.code === "timer-duration"),
+      [],
+      "the application's time is not checked",
+    );
+    const json = (): { machine: { root: { states: { timers?: Record<string, unknown>[] }[] } } } => JSON.parse(text);
+    const withUnit = json();
+    withUnit.machine.root.states[1]!.timers![0]!["unit"] = "s";
+    assert.throws(() => parseV1(JSON.stringify(withUnit)), /"app" \(the application sets the time\) without one/);
+    const noUnit = json();
+    noUnit.machine.root.states[1]!.timers![0]!["after"] = 5;
+    assert.throws(() => parseV1(JSON.stringify(noUnit)), /a number with a 'unit'/);
+    const other = json();
+    other.machine.root.states[1]!.timers![1]!["every"] = "later";
+    assert.throws(() => parseV1(JSON.stringify(other)), /every/);
+  });
   it("make the action block taller, are indexed and labelled", () => {
     const doc = withTimers();
     const index = indexV1(doc);
@@ -402,7 +435,7 @@ describe("timers in the format", () => {
     assert.ok(a.kind === "state");
     const wide = indexV1({
       ...doc,
-      diagram: { paper: "A4", states: { s2: { x: 0, y: 0, w: 300, h: 200 } }, regions: {}, transitions: {} },
+      diagram: { paper: "A4", states: { s2: { x: 0, y: 0, w: 400, h: 200 } }, regions: {}, transitions: {} },
     });
     assert.equal(
       actionBlockHeight(wide, a),

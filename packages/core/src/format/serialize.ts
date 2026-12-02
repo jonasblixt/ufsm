@@ -18,11 +18,14 @@ import {
   type EdgeLayout,
   type FrameLayout,
   type GuardTerm,
+  type Id,
   type InternalTransition,
   type ModelOptions,
   type NoteLayout,
   type Region,
   type RegionLayout,
+  type Split,
+  type SplitItem,
   type StateLayout,
   type TitleBlock,
   type Timer,
@@ -140,7 +143,7 @@ function transitionJ(t: Transition): Json {
   ]);
 }
 
-const stateLayoutJ = (l: StateLayout): Json =>
+const stateLayoutJ = (l: StateLayout, regions?: readonly Id[]): Json =>
   ordered([
     ["x", num(l.x)],
     ["y", num(l.y)],
@@ -148,11 +151,37 @@ const stateLayoutJ = (l: StateLayout): Json =>
     ["h", num(l.h)],
     ["orientation", l.orientation],
     ["actionsHeight", l.actionsHeight === undefined ? undefined : num(l.actionsHeight)],
+    ["split", l.split && !isDefaultSplit(l.split, regions) ? splitJ(l.split, true) : undefined],
   ]);
+
+/** The arrangement a state has without a stored split: rows of its regions in document order. */
+function isDefaultSplit(s: Split, regions: readonly Id[] | undefined): boolean {
+  return (
+    regions !== undefined &&
+    "rows" in s &&
+    s.rows.length === regions.length &&
+    s.rows.every((item, i) => item === regions[i])
+  );
+}
+
+/** A split with its size after its items; the root's size means nothing and is not written. */
+function splitJ(s: Split, root = false): Json {
+  const item = (i: SplitItem): Json => (typeof i === "string" ? i : splitJ(i));
+  return "rows" in s
+    ? ordered([
+        ["rows", s.rows.map(item)],
+        ["w", root || s.w === undefined ? undefined : num(s.w)],
+      ])
+    : ordered([
+        ["cols", s.cols.map(item)],
+        ["h", root || s.h === undefined ? undefined : num(s.h)],
+      ]);
+}
 
 const regionLayoutJ = (l: RegionLayout): Json =>
   ordered([
     ["h", l.h === undefined ? undefined : num(l.h)],
+    ["w", l.w === undefined ? undefined : num(l.w)],
     ["offPage", l.offPage],
   ]);
 
@@ -229,26 +258,33 @@ function annotationMap<T>(m: Record<string, T> | undefined, f: (x: T) => Json): 
 }
 
 /** Ids of all regions and vertices in document order (depth first, top-down). */
-function documentOrder(root: Region): { regions: string[]; states: string[] } {
+function documentOrder(root: Region): { regions: string[]; states: string[]; regionsOf: Map<string, string[]> } {
   const regions: string[] = [];
   const states: string[] = [];
+  const regionsOf = new Map<string, string[]>();
   const visit = (r: Region): void => {
     regions.push(r.id);
     for (const v of r.states) {
       states.push(v.id);
-      if (v.kind === "state") v.regions?.forEach(visit);
+      if (v.kind !== "state") continue;
+      const own = v.regions ?? [];
+      regionsOf.set(
+        v.id,
+        own.map((x) => x.id),
+      );
+      own.forEach(visit);
     }
   };
   visit(root);
-  return { regions, states };
+  return { regions, states, regionsOf };
 }
 
 /** A map re-keyed in the given order; keys not in `order` follow, sorted. */
-function orderedMap<T>(m: Record<string, T>, order: string[], f: (x: T) => Json): { [k: string]: Json } {
+function orderedMap<T>(m: Record<string, T>, order: string[], f: (x: T, key: string) => Json): { [k: string]: Json } {
   const out: { [k: string]: Json } = {};
   const known = new Set(order);
-  for (const k of order) if (m[k] !== undefined) out[k] = f(m[k]);
-  for (const k of Object.keys(m).sort()) if (!known.has(k)) out[k] = f(m[k]!);
+  for (const k of order) if (m[k] !== undefined) out[k] = f(m[k], k);
+  for (const k of Object.keys(m).sort()) if (!known.has(k)) out[k] = f(m[k]!, k);
   return out;
 }
 
@@ -268,8 +304,8 @@ function diagramJ(d: Diagram, doc: UfsmDocument): Json {
   return ordered([
     ["paper", d.paper],
     ["titleBlock", titleBlockJ(d.titleBlock)],
-    ["states", orderedMap(d.states, order.states, stateLayoutJ)],
-    ["regions", orderedMap(d.regions, order.regions, regionLayoutJ)],
+    ["states", orderedMap(d.states, order.states, (l, id) => stateLayoutJ(l, order.regionsOf.get(id)))],
+    ["regions", orderedMap(d.regions, order.regions, (l) => regionLayoutJ(l))],
     [
       "transitions",
       orderedMap(

@@ -20,7 +20,7 @@
  */
 import { declName, type DocIndex } from "../model/doc-index";
 import { actionLabel, internalTransitionLabel } from "../model/labels";
-import type { Action, Id, State, Timer } from "../format/model";
+import { TIMER_APP, type Action, type Id, type State, type Timer } from "../format/model";
 
 /** Height of a state's name header (geometry.ts exports it as HEADER_H). */
 export const HEADER = 30;
@@ -107,9 +107,14 @@ export interface ActionBlock {
 
 const noCounts = (): ActionCounts => ({ entry: 0, exit: 0, after: 0, every: 0, internal: 0 });
 
-/** A timer as the block shows it, after its icon: `20 s → eTimeout` (the icon tells one-shot from periodic). */
+/**
+ * A timer as the block shows it, after its icon: `travel (20 s) → eTimeout`, or `retry → eRetry` when the application
+ * sets the time (the icon tells one-shot from periodic).
+ */
 export function timerBlockLabel(index: DocIndex, t: Timer): string {
-  return `${t.every ?? t.after} ${t.unit} → ${declName(index, t.event)}`;
+  const n = t.every ?? t.after;
+  const time = n === TIMER_APP ? "" : ` (${n} ${t.unit})`;
+  return `${t.name}${time} → ${declName(index, t.event)}`;
 }
 
 const timerKind = (t: Timer): ActionKind => (t.every !== undefined ? "every" : "after");

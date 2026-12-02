@@ -22,6 +22,7 @@ import {
   isOffPage,
   paperOf,
   regionBoxes,
+  regionDividers,
   sheetFrame,
   sheetInfo,
   titleBlockCells,
@@ -43,6 +44,7 @@ import {
   arrowPoints,
   noteDisplayText,
   wrapNoteText,
+  type Box,
   type Point,
 } from "@ufsm/core/diagram";
 import type { Handle } from "./handles";
@@ -216,9 +218,23 @@ function drawState(ctx: CanvasRenderingContext2D, index: DocIndex, s: State, loo
   ctx.stroke();
   if (block.hiddenMarker && HEADER_H + block.height < h) drawHiddenMarker(ctx, block.hiddenMarker, x, y);
 
-  // Region bands: name, dashed separator between bands, off-page marker.
+  // Regions: dashed dividers between them, then each one's name and off-page marker.
+  ctx.save();
+  ctx.setLineDash([10, 10]);
+  ctx.beginPath();
+  for (const d of regionDividers(index, s)) {
+    if (d.axis === "y") {
+      ctx.moveTo(d.span[0], d.at);
+      ctx.lineTo(d.span[1], d.at);
+    } else {
+      ctx.moveTo(d.at, d.span[0]);
+      ctx.lineTo(d.at, d.span[1]);
+    }
+  }
+  ctx.stroke();
+  ctx.restore();
   const bands = regionBoxes(index, s);
-  bands.forEach(({ region, box }, i) => {
+  bands.forEach(({ region, box }) => {
     ctx.fillStyle = C.ink;
     ctx.font = `18px ${FONT}`;
     if (region.name) {
@@ -231,15 +247,6 @@ function drawState(ctx: CanvasRenderingContext2D, index: DocIndex, s: State, loo
         Math.min(box.y + box.h, y + h - 2) - Math.max(box.y, y),
       );
       ctx.fillText(region.name, box.x + 10, box.y + 25);
-      ctx.restore();
-    }
-    if (i < bands.length - 1) {
-      ctx.save();
-      ctx.setLineDash([10, 10]);
-      ctx.beginPath();
-      ctx.moveTo(box.x, box.y + box.h);
-      ctx.lineTo(box.x + box.w, box.y + box.h);
-      ctx.stroke();
       ctx.restore();
     }
     if (isOffPage(index, region.id)) {
@@ -663,6 +670,7 @@ function drawHandles(ctx: CanvasRenderingContext2D, handles: readonly Handle[], 
     ctx.fillStyle = h.shape === "ring" ? C.paper : C.selection;
     ctx.beginPath();
     if (h.shape === "dot" || h.shape === "ring") ctx.arc(h.x, h.y, r, 0, 2 * Math.PI);
+    else if (h.shape === "bar" && h.axis === "y") ctx.rect(h.x - r / 2, h.y - 3 * r, r, 6 * r);
     else if (h.shape === "bar") ctx.rect(h.x - 3 * r, h.y - r / 2, 6 * r, r);
     else ctx.rect(h.x - r, h.y - r, 2 * r, 2 * r);
     ctx.fill();
@@ -682,6 +690,18 @@ function drawLabelOutline(ctx: CanvasRenderingContext2D, index: DocIndex, t: Tra
   ctx.lineWidth = 1 / scale;
   ctx.setLineDash([4 / scale, 3 / scale]);
   ctx.strokeRect(b.x - pad, b.y - pad, b.w + 2 * pad, b.h + 2 * pad);
+  ctx.restore();
+}
+
+/** A selected region: its cell outlined in the selection color, just inside the dividers and the state's border. */
+function drawRegionSelection(ctx: CanvasRenderingContext2D, b: Box, scale: number): void {
+  const inset = 4;
+  ctx.save();
+  ctx.strokeStyle = C.selection;
+  ctx.fillStyle = canvasAlpha("selection", 0.08);
+  ctx.lineWidth = Math.max(2, 2 / scale);
+  ctx.fillRect(b.x + inset, b.y + inset, b.w - 2 * inset, b.h - 2 * inset);
+  ctx.strokeRect(b.x + inset, b.y + inset, b.w - 2 * inset, b.h - 2 * inset);
   ctx.restore();
 }
 
@@ -773,6 +793,7 @@ export function renderSheet(
     framesIn.get(region)?.forEach((id) => drawFrame(ctx, index, id, sel?.has(id) === true));
   drawFrames(sheet.id);
   const selectedT: Transition[] = [];
+  const selectedR: Box[] = [];
   const sim = opts.sim;
   forEachVisible(index, sheet, (v) => {
     const look: SimLook = sim?.leaves.has(v.id) ? "leaf" : sim?.active.has(v.id) ? "active" : undefined;
@@ -780,6 +801,7 @@ export function renderSheet(
     const picked = sel?.has(v.id) === true;
     if (v.kind === "state") {
       drawState(ctx, index, v, look, picked);
+      if (sel?.size) for (const b of regionBoxes(index, v)) if (sel.has(b.region.id)) selectedR.push(b.box);
       for (const r of v.regions ?? []) if (!isOffPage(index, r.id)) drawFrames(r.id);
     } else drawPseudo(ctx, index, v, look, picked);
   });
@@ -791,6 +813,7 @@ export function renderSheet(
   for (const id of notes.arrows) drawArrow(ctx, index, id, sel?.has(id) === true);
   if (sim?.would.size)
     forEachVisibleTransition(index, sheet, (t) => void (sim.would.has(t.id) && drawWould(ctx, index, t, view.scale)));
+  for (const b of selectedR) drawRegionSelection(ctx, b, view.scale);
   for (const t of selectedT) {
     drawTransitionSelection(ctx, index, t, view.scale);
     drawLabelOutline(ctx, index, t, view.scale);

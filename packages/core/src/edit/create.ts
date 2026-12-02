@@ -17,26 +17,36 @@ import {
   nearestEnd,
   regionLayoutOf,
   diagramOf,
+  setEdgeEnd,
   shiftRegionAnnotations,
   snap,
   MIN_BAR,
   MIN_STATE,
+  type EdgeEndName,
 } from "./layout";
 import { annotationKind, arrowEndPoint } from "../diagram/annotations";
 import {
   HEADER_H,
   actionBlockHeight,
   isOffPage,
+  isRegionSplit,
   isSheet,
   regionBoxes,
   regionOrigin,
+  regionTree,
+  splitItems,
   stateLayout,
   vertexBox,
   edgeGeometry,
   edgeOrigin,
   type Box,
   type Point,
+  type RegionItem,
+  type RegionSplit,
+  type SplitDir,
 } from "../diagram/geometry";
+import { followRegions, growRegion, regionPlaces, setRegionSize } from "./fit";
+import { cellChain, extent, ownSplit, pruneSplit, setStored, splitAxis, tidySplit } from "./split-tree";
 import { IdAllocator, ID_PREFIX } from "../format/ids";
 import {
   GRID,
@@ -45,6 +55,8 @@ import {
   type GuardTerm,
   type Id,
   type Region,
+  type Split,
+  type SplitItem,
   type State,
   type StateLayout,
   type Transition,
@@ -65,6 +77,8 @@ export const BAR_THICKNESS = 10;
 export const NEW_BAR_LENGTH = 100;
 /** Height a new region gets: its state grows by this much (a first region is given at least this much). */
 export const NEW_BAND = 100;
+/** Width a new region gets beside another: its state grows by this much. */
+export const NEW_COLUMN = 200;
 
 const INITIALIZERS: ReadonlySet<VertexKind> = new Set(["initial", "shallow-history", "deep-history"]);
 const ROUND: ReadonlySet<VertexKind> = new Set(["initial", "final", "shallow-history", "deep-history", "terminate"]);
@@ -231,27 +245,144 @@ export function addVertex(
   return id;
 }
 
+/** Where a new region goes, seen from what it is added to. */
+export type RegionSide = "below" | "right" | "above" | "left";
+export const REGION_SIDES: readonly RegionSide[] = ["below", "right", "above", "left"];
+
+export interface AddRegionOptions extends AddOptions {
+  name?: string;
+  /** Default "below". */
+  side?: RegionSide;
+}
+
 /**
- * Add a region at the bottom of a state. The state grows by NEW_BAND (a first region gets at least NEW_BAND below
- * the header), the previous last region keeps its height and the new one fills the rest. The growth is not limited
- * by the state's own region band. Returns the new region's id, or undefined when `stateId` is not a state.
+ * Add a region along an outer edge of a state (`side`, default "below"): a row over the state's whole width at the
+ * bottom or under the action block, or a column over its whole height at the right or the left, beside everything the
+ * state has. The state grows by NEW_BAND downwards or NEW_COLUMN to the right (a first region gets at least NEW_BAND
+ * below the header); what was there keeps its size, and moves on with its contents when the new region comes before
+ * it. In document order the new region is the last one ("below", "right") or the first. The growth is not limited by
+ * the state's own region. Returns the new region's id, or undefined when `stateId` is not a state.
  */
-export function addRegion(doc: UfsmDocument, stateId: Id, opts: AddOptions & { name?: string } = {}): Id | undefined {
+export function addRegion(doc: UfsmDocument, stateId: Id, opts: AddRegionOptions = {}): Id | undefined {
   const index = indexV1(doc);
   const s = index.vertices.get(stateId)?.vertex;
   if (s?.kind !== "state") return undefined;
+  const tree = regionTree(index, s);
+  if (tree) return insertRegion(doc, index, s, tree, opts, sideAxis(opts.side) === "x" ? NEW_COLUMN : NEW_BAND);
   const b = vertexBox(index, s.id);
-  const bands = regionBoxes(index, s);
-  const last = bands[bands.length - 1];
   const top = b.y + HEADER_H + actionBlockHeight(index, s);
-  const grow = last ? NEW_BAND : Math.max(0, NEW_BAND - (b.y + b.h - top));
+  const grow = Math.max(0, NEW_BAND - (b.y + b.h - top));
   const id = (opts.ids ?? new IdAllocator(doc)).take(ID_PREFIX.region);
   const region: Region = opts.name ? { id, name: opts.name, states: [] } : { id, states: [] };
   followTransitions(doc, index, () => {
     if (grow > 0) (diagramOf(doc).states[s.id] ??= { ...stateLayout(index, s.id) }).h += grow;
-    if (last) regionLayoutOf(doc, last.region.id).h = last.box.h;
-    (s.regions ??= []).push(region);
+    s.regions = [region];
   });
+  return id;
+}
+
+/**
+ * Split a region in two: a new region takes the half of its cell on `side` (default "below"; never less than
+ * NEW_BAND). Nothing outside the cell moves while the region's contents leave that much room; else the region keeps
+ * what its contents need (minRegionSize) and the state grows by what is missing, what lies after the cell moving on
+ * with its contents. The region's contents keep their place in it. In document order the new region follows the one
+ * it was split from ("below", "right") or comes right before it. Returns the new region's id, or undefined for the
+ * root region or an unknown one.
+ */
+export function splitRegion(doc: UfsmDocument, regionId: Id, opts: AddRegionOptions = {}): Id | undefined {
+  const index = indexV1(doc);
+  const s = index.regions.get(regionId)?.owner;
+  const chain = s && cellChain(regionTree(index, s), regionId);
+  if (!s || !chain) return undefined;
+  const cell = chain[chain.length - 1]!;
+  const axis = sideAxis(opts.side);
+  const whole = extent(cell.box, axis);
+  const half = Math.max(Math.round(whole / 2 / GRID) * GRID, NEW_BAND);
+  const id = insertRegion(doc, index, s, cell, opts, half, chain[chain.length - 2] as RegionSplit);
+  // the state grew by the new region: the old one gives back what its contents leave
+  setRegionSize(doc, regionId, axis, whole - half);
+  return id;
+}
+
+const sideAxis = (side: RegionSide | undefined): "x" | "y" => (side === "right" || side === "left" ? "x" : "y");
+
+/**
+ * Add a region beside `anchor` (a region's cell, with the split it is an item of, or the root of the state's split),
+ * after it or (sides "above" and "left") before it: as its sibling when its split runs the way of `side`, else
+ * `anchor` becomes a split of itself and the new region. The new region starts with no size and then grows to `size`
+ * (growRegion: the state grows by as much).
+ */
+function insertRegion(
+  doc: UfsmDocument,
+  index: DocIndex,
+  s: State,
+  anchor: RegionItem,
+  opts: AddRegionOptions,
+  size: number,
+  parent?: RegionSplit,
+): Id {
+  const axis = sideAxis(opts.side);
+  const dir: SplitDir = axis === "x" ? "cols" : "rows";
+  const key = dir === "rows" ? "h" : "w";
+  const before = opts.side === "above" || opts.side === "left";
+  const id = (opts.ids ?? new IdAllocator(doc)).take(ID_PREFIX.region);
+  const region: Region = opts.name ? { id, name: opts.name, states: [] } : { id, states: [] };
+  const regions = (s.regions ??= []);
+  const dia = diagramOf(doc);
+  dia.states[s.id] ??= { ...stateLayout(index, s.id) };
+  const root = ownSplit(doc, index, s);
+  // the stored node of a laid-out split (the root's is `root`: a state without a stored split just got one)
+  const nodeOf = (x: RegionSplit): Split => x.node ?? root;
+  const fresh = (old: SplitItem): Split => {
+    const items = before ? [id, old] : [old, id];
+    return (dir === "rows" ? { rows: items } : { cols: items }) as Split;
+  };
+
+  if (isRegionSplit(anchor)) {
+    // the whole state: one more item at an end of the root, or a new root around the old one
+    if (anchor.dir === dir) {
+      const last = anchor.items[anchor.items.length - 1]!;
+      if (!before && last.stored === undefined) setStored(doc, dir, last, extent(last.box, axis));
+      if (before) splitItems(root).unshift(id);
+      else splitItems(root).push(id);
+    } else {
+      const old = root as Split & { w?: number; h?: number };
+      if (!before) old[key] = extent(anchor.box, axis);
+      dia.states[s.id]!.split = fresh(old);
+    }
+    if (before) {
+      regionLayoutOf(doc, id)[key] = 0;
+      regions.unshift(region);
+    } else regions.push(region);
+  } else {
+    const p = parent!;
+    const k = p.items.indexOf(anchor);
+    const items = splitItems(nodeOf(p));
+    const at = before ? k : k + 1;
+    if (p.dir === dir) {
+      if (!before && anchor.stored === undefined) setStored(doc, dir, anchor, extent(anchor.box, axis));
+      items.splice(at, 0, id);
+      if (at < items.length - 1) regionLayoutOf(doc, id)[key] = 0;
+    } else {
+      // the region's place in its split goes to a new split of the region and the new one
+      const node = fresh(anchor.region.id) as Split & { w?: number; h?: number };
+      const own = regionLayoutOf(doc, anchor.region.id);
+      if (p.dir === "rows") {
+        if (own.h !== undefined) node.h = own.h;
+        delete own.h;
+      } else {
+        if (own.w !== undefined) node.w = own.w;
+        delete own.w;
+      }
+      // the first of the two has a size, the second fills the rest
+      if (before) regionLayoutOf(doc, id)[key] = 0;
+      else own[key] = extent(anchor.box, axis);
+      items[k] = node as SplitItem;
+    }
+    regions.splice(regions.findIndex((r) => r.id === anchor.region.id) + (before ? 0 : 1), 0, region);
+  }
+  growRegion(doc, id, axis, size);
+  tidySplit(doc, s);
   return id;
 }
 
@@ -372,6 +503,85 @@ export function addTransition(
 }
 
 /**
+ * Why end `which` of a transition cannot move to vertex `vertexId` (a message for the user), or undefined when it
+ * can: the rules of cannotConnect for the end that moves. An internal transition has no ends to move. The trigger,
+ * guard and actions are not looked at: the design rule check reports a trigger that does not fit the new source.
+ */
+export function cannotReconnect(
+  index: DocIndex,
+  transitionId: Id,
+  which: EdgeEndName,
+  vertexId: Id,
+): string | undefined {
+  const t = index.transitions.get(transitionId);
+  if (!t) {
+    return index.internals.has(transitionId)
+      ? "An internal transition stays in its state."
+      : `unknown transition ${transitionId}`;
+  }
+  const v = index.vertices.get(vertexId)?.vertex;
+  if (!v) return `unknown vertex ${vertexId}`;
+  if (t[which] === vertexId) return undefined;
+  // the other end stays, so only the moved end's own rules apply (the transition is not yet one of `vertexId`'s)
+  if (which === "from") return cannotConnect(index, vertexId);
+  return v.kind === "initial" ? "An initial state cannot be the target of a transition." : undefined;
+}
+
+/**
+ * Move end `which` of a transition to vertex `vertexId`: the transition keeps its id, trigger, guard, actions and its
+ * place in the list, only its source or target changes. With `at` (absolute, where the user dropped the end) the end
+ * attaches as close to it as possible (pinned on an S route); without it an S end is automatic and a free end attaches
+ * nearest to the route's neighbouring point. The other end stays where it is. A free route keeps its bend points and
+ * label where they are on the sheet (they are stored again, relative to the region now containing both ends); an S
+ * route loses its stored jog, which belonged to the old pair of ends. A transition that becomes a self-transition is
+ * drawn as the automatic loop. Onto the vertex the end is on already, only `at` has an effect (setEdgeEnd). Check
+ * cannotReconnect first.
+ */
+export function reconnectTransition(
+  doc: UfsmDocument,
+  transitionId: Id,
+  which: EdgeEndName,
+  vertexId: Id,
+  at?: Point,
+): void {
+  const index = indexV1(doc);
+  const t = doc.machine.transitions.find((x) => x.id === transitionId);
+  if (!t) throw new Error(`unknown transition ${transitionId}`);
+  const v = index.vertices.get(vertexId)?.vertex;
+  if (!v) throw new Error(`unknown vertex ${vertexId}`);
+  if (t[which] === vertexId) {
+    if (at) setEdgeEnd(doc, transitionId, which, at);
+    return;
+  }
+  const layouts = diagramOf(doc).transitions;
+  const e = layouts[transitionId];
+  const before =
+    e && index.vertices.has(t.from) && index.vertices.has(t.to) ? edgeGeometry(index, transitionId) : undefined;
+  t[which] = vertexId;
+  if (!e || t.from === t.to) {
+    layouts[transitionId] = { route: "s" };
+    return;
+  }
+  const after = indexV1(doc);
+  if (e.route === "s") {
+    if (at) e[which] = endAt(after, vertexId, at);
+    else delete e[which];
+    delete e.jog;
+    return;
+  }
+  const o = edgeOrigin(after, transitionId);
+  const points = before?.points ?? [];
+  const bends = points.slice(1, -1);
+  // without a drop point: towards the neighbouring bend point, or the other end
+  const towards = at ?? (which === "from" ? points[1] : points[points.length - 2]);
+  if (towards) e[which] = nearestEnd(vertexBox(after, vertexId), towards, isRoundKind(v.kind));
+  if (bends.length > 0) e.via = bends.map((p): [number, number] => [Math.round(p.x - o.x), Math.round(p.y - o.y)]);
+  if (e.label && before?.label) {
+    e.label = { x: Math.round(before.label.x - o.x), y: Math.round(before.label.y - o.y), w: e.label.w };
+  }
+}
+
+/**
  * Delete vertices, regions, transitions (internal ones too) and timers by id, with everything that depends on them:
  * a vertex takes its regions and their contents, a region its contents; transitions into or out of anything deleted
  * go too; guard terms `in`/`not in` a deleted state are dropped (a guard left empty is removed); their diagram
@@ -437,32 +647,29 @@ export function deleteElements(doc: UfsmDocument, ids: Iterable<Id>): Set<Id> {
       if (owner && !goneV.has(owner.id)) owners.add(owner);
     }
     for (const s of owners) {
-      const bands = regionBoxes(index, s);
-      let shift = 0;
-      for (const { region, box } of bands) {
-        if (goneR.has(region.id)) {
-          shift += box.h;
-          continue;
-        }
-        if (shift === 0 || isOffPage(index, region.id)) continue;
-        for (const c of region.states) {
-          const l = (diagramOf(doc).states[c.id] ??= { ...stateLayout(index, c.id) });
-          l.y -= shift;
-        }
-        shiftRegionAnnotations(doc, new Set([region.id]), 0, -shift);
-      }
+      const tree = regionTree(index, s)!;
+      const places = regionPlaces(index, s.id);
       const keep = (s.regions ?? []).filter((r) => !goneR.has(r.id));
-      const lastGone = bands.length > 0 && goneR.has(bands[bands.length - 1]!.region.id);
-      if (keep.length === 0) delete s.regions;
-      else {
-        s.regions = keep;
-        const lastId = keep[keep.length - 1]!.id;
-        const l = doc.diagram?.regions[lastId];
-        if (lastGone && l) {
-          delete l.h;
-          if (Object.keys(l).length === 0) delete doc.diagram!.regions[lastId];
-        }
+      if (keep.length === 0) {
+        delete s.regions;
+        delete doc.diagram?.states[s.id]?.split;
+        continue;
       }
+      const root = pruneSplit(doc, tree, goneR);
+      s.regions = keep;
+      const l = doc.diagram?.states[s.id];
+      if (l && tree.node) {
+        // a root left with one item is that item: a region alone needs no split
+        const only = root.length === 1 ? root[0]! : undefined;
+        if (typeof only === "string") delete l.split;
+        else if (only) {
+          l.split = only;
+          if ("rows" in only) delete only.w;
+          else delete only.h;
+        } else splitItems(tree.node).splice(0, Infinity, ...root);
+      } else if (l) delete l.split;
+      tidySplit(doc, s);
+      followRegions(doc, places, s.id);
     }
     // vertices removed from regions that stay
     for (const id of goneV) {

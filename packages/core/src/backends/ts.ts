@@ -45,6 +45,7 @@ import {
   type Lines,
   type Prepared,
   type Printed,
+  timerDurationComment,
 } from "./common";
 
 export interface TsOptions extends CommonOptions {
@@ -499,7 +500,7 @@ function tsPreamble(ctx: TsContext, w: Lines): void {
     constEnum(
       timerCls,
       "Timers: started when their state is entered, stopped when it is left.",
-      ir.timers.map((t) => [t.name, `${t.periodic ? "every" : "after"} ${t.ms} ms -> ${ir.events[t.event]!.name}`]),
+      ir.timers.map((t) => [t.name, `${timerDurationComment(t)} -> ${ir.events[t.event]!.name}`]),
     );
     line(0, "/** The event to process when a timer expires. */");
     line(0, `export function ${timerEventFn}(timer: ${timerCls}): ${eventCls} {`);
@@ -546,6 +547,8 @@ function tsHandler(ctx: TsContext, w: Lines): void {
         1,
         ` * ${timerEventFn}(timer) to process(). Called inside reset() and process(): must not block or call the machine.`,
       );
+      if (ctx.hasAppTimers)
+        line(1, " * `ms` is 0 for a timer whose time the application sets: look its duration up by the timer.");
       line(1, " */");
       line(1, `timer_start(timer: ${timerCls}, ms: number, periodic: boolean): void;`);
       line(1, "/** Stop a timer; does nothing if it is not running. No expiry of the earlier start should follow. */");

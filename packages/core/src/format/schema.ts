@@ -68,21 +68,35 @@ const defs = {
     {
       id: ref("id"),
       name: str(),
-      after: opt(Type.Integer({ minimum: 1, description: "One-shot: expires once, this many units after the start." })),
-      every: opt(Type.Integer({ minimum: 1, description: "Periodic: expires every this many units until stopped." })),
-      unit: ref("timerUnit"),
+      after: opt(
+        Type.Union([Type.Integer({ minimum: 1 }), Type.Literal("app")], {
+          description: "One-shot: expires once, this many units after the start, or after a time the application sets.",
+        }),
+      ),
+      every: opt(
+        Type.Union([Type.Integer({ minimum: 1 }), Type.Literal("app")], {
+          description: "Periodic: expires every this many units until stopped, or every period the application sets.",
+        }),
+      ),
+      unit: opt(ref("timerUnit")),
       event: ref("id"),
       doc: opt(str()),
     },
     {
       ...closed,
       description:
-        "A timer of a state, started after its entry actions and stopped before its exit actions; when it expires the application sends `event` through process(). Exactly one of after and every.",
+        'A timer of a state, started after its entry actions and stopped before its exit actions; when it expires the application sends `event` through process(). Exactly one of after and every: a number of units (with unit), or "app" when the application sets the time (without unit).',
       not: { required: ["after", "every"] },
-      anyOf: [{ required: ["after"] }, { required: ["every"] }],
+      anyOf: [
+        { required: ["after", "unit"], properties: { after: { type: "integer" } } },
+        { required: ["every", "unit"], properties: { every: { type: "integer" } } },
+        { required: ["after"], properties: { after: { const: "app" } }, not: { required: ["unit"] } },
+        { required: ["every"], properties: { every: { const: "app" } }, not: { required: ["unit"] } },
+      ],
       errorMessage: {
         not: "expected exactly one of 'after' or 'every'",
-        anyOf: "expected exactly one of 'after' or 'every'",
+        anyOf:
+          "expected exactly one of 'after' or 'every': a number with a 'unit', or \"app\" (the application sets the time) without one",
       },
     },
   ),
@@ -120,10 +134,44 @@ const defs = {
       h: num(),
       orientation: opt(Type.Enum(["horizontal", "vertical"])),
       actionsHeight: opt(num()),
+      split: opt(ref("split")),
     },
     closed,
   ),
-  regionLayout: Type.Object({ h: opt(num()), offPage: opt(ref("flag")) }, closed),
+  splitRows: Type.Object(
+    {
+      rows: Type.Array(Type.Union([ref("id"), ref("splitCols")]), {
+        minItems: 2,
+        errorMessage: { minItems: "a split has at least two items" },
+      }),
+      w: opt(num()),
+    },
+    {
+      ...closed,
+      description:
+        "Items stacked top-down: region ids and cols splits. A region's height is diagram.regions[id].h; w is this split's width inside a cols split.",
+    },
+  ),
+  splitCols: Type.Object(
+    {
+      cols: Type.Array(Type.Union([ref("id"), ref("splitRows")]), {
+        minItems: 2,
+        errorMessage: { minItems: "a split has at least two items" },
+      }),
+      h: opt(num()),
+    },
+    {
+      ...closed,
+      description:
+        "Items side by side, left to right: region ids and rows splits. A region's width is diagram.regions[id].w; h is this split's height inside a rows split.",
+    },
+  ),
+  split: Type.Union([ref("splitRows"), ref("splitCols")], {
+    description:
+      "How a state's regions are arranged: a tree of rows and cols splits naming every region of the state once. Absent: stacked top-down in document order.",
+    errorMessage: "expected exactly one of 'rows' or 'cols'",
+  }),
+  regionLayout: Type.Object({ h: opt(num()), w: opt(num()), offPage: opt(ref("flag")) }, closed),
   edgeEnd: Type.Object({ side: Type.Enum(["left", "right", "top", "bottom"]), offset: num() }, closed),
   labelLayout: Type.Object({ x: num(), y: num(), w: num() }, closed),
   point: Type.Tuple([num(), num()], { errorMessage: "expected [x, y]" }),
@@ -352,6 +400,8 @@ const agree: {
   transition: true,
   machine: true,
   stateLayout: true,
+  splitRows: true,
+  splitCols: true,
   regionLayout: true,
   edgeEnd: true,
   labelLayout: true,
@@ -384,6 +434,8 @@ interface Checked {
   transition: ["transition", M.Transition];
   machine: ["machine", M.Machine];
   stateLayout: ["stateLayout", M.StateLayout];
+  splitRows: ["splitRows", M.SplitRows];
+  splitCols: ["splitCols", M.SplitCols];
   regionLayout: ["regionLayout", M.RegionLayout];
   edgeEnd: ["edgeEnd", M.EdgeEnd];
   labelLayout: ["labelLayout", M.LabelLayout];

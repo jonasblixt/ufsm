@@ -101,7 +101,25 @@ export interface AgentHost {
    * leave it out; compare then needs `content`.
    */
   readVersion?(source: VersionSource): Promise<{ text: string; label: string }>;
+  /**
+   * What the user did since this host last answered a tool call, when it can tell (the editor, where the user works
+   * on the same machine): asked before every call, and asking forgets it. The agent is told, and a call that would
+   * edit the machine is refused once (userChangeNote).
+   */
+  userChange?(): UserChange | undefined;
+  /**
+   * An agent says it starts a piece of work (begin_work) or is done (end_work): the editor shows that an agent is
+   * working, so the user leaves the machine alone meanwhile. Hosts without a user leave them out.
+   */
+  beginWork?(what: string): void;
+  endWork?(): void;
 }
+
+/**
+ * What the user did between two of an agent's calls: edited the machine (`before` is the document the agent last
+ * worked on), or made another machine the current one.
+ */
+export type UserChange = { kind: "edited"; before: UfsmDocument } | { kind: "switched" };
 
 /** Which other version of a model compare reads. */
 export interface VersionSource {
@@ -213,6 +231,29 @@ export const AGENT_TOOLS: readonly ToolDef[] = [
       closed,
     ),
     annotations: { title: "Compare versions", readOnlyHint: true },
+  },
+  {
+    name: "begin_work",
+    description:
+      "Say that you start a piece of work on the machine, before the first call that changes it: in the editor the user sees that an agent is working (and what on) and leaves the machine alone until end_work. Call it again when the work changes. Without it the first call of any tool counts as the start.",
+    inputSchema: Type.Object(
+      {
+        what: Type.String({
+          minLength: 1,
+          maxLength: 80,
+          description: "a few words for the user, e.g. adding the fault states",
+        }),
+      },
+      closed,
+    ),
+    annotations: { title: "Begin work", readOnlyHint: true },
+  },
+  {
+    name: "end_work",
+    description:
+      "Say that the work begun with begin_work is done, or that you stop to ask the user something: nothing more will change until you call a tool again, so the user may edit the machine. Call it before your final answer, also after a failure.",
+    inputSchema: Type.Object({}, closed),
+    annotations: { title: "End work", readOnlyHint: true },
   },
   {
     name: "find_commands",
@@ -467,14 +508,49 @@ function runEdit(host: AgentHost, steps: Step[], dryRun: boolean, machine?: stri
 
 type Args = Record<string, unknown>;
 
+/** More changed lines than this in a note about the user's changes are counted, not listed. */
+const USER_CHANGE_LINES = 12;
+
+/**
+ * What an agent is told when the user did something between two of its calls, or undefined when that left the machine
+ * as it was (an edit undone again). What the agent knows of the machine may be wrong now, ids and boxes included.
+ */
+export function userChangeNote(change: UserChange, current: AgentMachine | undefined): string | undefined {
+  if (change.kind === "switched")
+    return `note: the user made another machine the current one since your last call${current ? `: ${machineText(current)}` : " (none is open now)"}. inspect_machine before you go on.`;
+  if (!current) return undefined;
+  const c = compareDocuments(change.before, current.doc);
+  const all = [...c.model, ...c.docs, ...c.drawing];
+  if (all.length === 0) return undefined;
+  const lines = all.slice(0, USER_CHANGE_LINES).map((s) => `  ${s}`);
+  if (all.length > lines.length) lines.push(`  and ${all.length - lines.length} more`);
+  return [
+    `note: the user changed the machine since your last call (${c.model.length ? "the model too" : "the drawing only"}):`,
+    ...lines,
+    "What you knew of it may no longer hold (ids, boxes, what is there): inspect_machine before you go on, and keep the user's changes.",
+  ].join("\n");
+}
+
+/** Whether a call changes the machine by what the agent knew of it (refused once after a change by the user). */
+function editsMachine(name: string, a: Args): boolean {
+  return (name === "batch" && a["dry_run"] !== true) || name === "call_command" || name === "undo" || name === "redo";
+}
+
 /** Run one tool. Unknown tools and bad arguments come back as error results, not exceptions. */
 export async function callTool(host: AgentHost, name: string, args: Args = {}): Promise<ToolResult> {
   const def = AGENT_TOOLS.find((t) => t.name === name);
   if (!def) return fail(`unknown tool '${name}'`);
   const problem = paramsProblem(def.inputSchema, args);
   if (problem) return fail(`${name}: ${problem}`);
+  const change = host.userChange?.();
+  const note = change && userChangeNote(change, host.current());
+  if (note !== undefined && editsMachine(name, args))
+    return fail(
+      `${name} was not run, nothing was changed.\n${note}\nThen send it again if it still applies${name === "undo" || name === "redo" ? " (it would now undo or redo the user's change, not yours)" : ""}.`,
+    );
   try {
-    return await dispatch(host, name, args);
+    const result = await dispatch(host, name, args);
+    return note === undefined ? result : { ...result, content: [...result.content, { type: "text", text: note }] };
   } catch (e) {
     if (e instanceof AgentError || e instanceof MachineError || e instanceof Error)
       return fail(`${name} failed: ${e.message}`);
@@ -519,6 +595,12 @@ async function dispatch(host: AgentHost, name: string, a: Args): Promise<ToolRes
       }
       return text(comparisonText(compareDocuments(before, cur.doc), other.label));
     }
+    case "begin_work":
+      host.beginWork?.(String(a["what"]));
+      return text("working; call end_work when you are done, or when you stop to ask the user");
+    case "end_work":
+      host.endWork?.();
+      return text("done");
     case "find_commands": {
       const list = findCommands(
         String(a["query"] ?? ""),

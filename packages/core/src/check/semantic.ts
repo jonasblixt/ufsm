@@ -13,6 +13,7 @@ import { CODE_TARGETS, isApiOption, isBehaviourOption, isCodeTarget } from "../f
 import {
   IDENTIFIER,
   TIMER_MAX_MS,
+  isAppTimer,
   timerMs,
   type Action,
   type DeclKind,
@@ -166,7 +167,7 @@ export function checkSemantics(doc: UfsmDocument, prebuilt?: DocIndex): Diagnost
     }
   }
   // ---- timers: names are identifiers unique in the machine (they name the generated timer enum), they fire a
-  // declared event, and their duration fits an unsigned 32-bit count of ms
+  // declared event, and their duration fits an unsigned 32-bit count of ms (unless the application sets it)
   const timerNames = new Map<string, Id>();
   for (const { timer, state } of index.timers.values()) {
     const where = `timer '${timer.name}' of state '${state.name}'`;
@@ -176,7 +177,7 @@ export function checkSemantics(doc: UfsmDocument, prebuilt?: DocIndex): Diagnost
     else timerNames.set(timer.name, timer.id);
     expectDecl(timer.event, "event", where, timer.id);
     const ms = timerMs(timer);
-    if (!Number.isInteger(ms) || ms < 1 || ms > TIMER_MAX_MS) {
+    if (!isAppTimer(timer) && (!Number.isInteger(ms) || ms < 1 || ms > TIMER_MAX_MS)) {
       err(
         "timer-duration",
         `${where}: the duration must be a whole number of ms from 1 to ${TIMER_MAX_MS} (about 49.7 days)`,

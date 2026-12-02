@@ -111,27 +111,46 @@ export const TIMER_UNIT_MS: Readonly<Record<TimerUnit, number>> = { ms: 1, s: 10
 /** Longest timer duration in ms: what an unsigned 32-bit integer holds (about 49.7 days). */
 export const TIMER_MAX_MS = 0xffffffff;
 
+/** The duration of a timer whose time the application sets (`"after": "app"`, `"every": "app"`). */
+export const TIMER_APP = "app";
+
 /**
- * A timer of a state: one-shot (`after`) or periodic (`every`), a positive integer count of `unit`. When it expires,
- * the application sends `event` through process(). The machine only starts and stops it.
+ * A timer of a state: one-shot (`after`) or periodic (`every`), a positive integer count of `unit`, or `"app"` when the
+ * application sets the time (then without a unit). When it expires, the application sends `event` through process().
+ * The machine only starts and stops it.
  */
 export interface Timer {
   id: Id;
   /** Identifier, unique among the machine's timers; names the generated timer enum entry. */
   name: string;
   /** One-shot: expires once, this many units after the start. Exactly one of `after` and `every`. */
-  after?: number;
+  after?: number | typeof TIMER_APP;
   /** Periodic: expires every this many units until stopped (the application re-arms it). */
-  every?: number;
-  unit: TimerUnit;
+  every?: number | typeof TIMER_APP;
+  /** The unit of a numeric duration; absent when the application sets the time. */
+  unit?: TimerUnit;
   /** The declared event the application sends when the timer expires. */
   event: Id;
   doc?: string;
 }
 
-/** A timer's duration in ms (may exceed `TIMER_MAX_MS`; the design rule check reports that). */
+/** A timer start's duration in reports and traces: `500 ms`, or `app` for 0 (the application sets the time). */
+export function timerMsText(ms: number): string {
+  return ms === 0 ? "app" : `${ms} ms`;
+}
+
+/** Whether the application sets the timer's time (`"app"`), rather than the model. */
+export function isAppTimer(t: Timer): boolean {
+  return (t.after ?? t.every) === TIMER_APP;
+}
+
+/**
+ * A timer's duration in ms (may exceed `TIMER_MAX_MS`; the design rule check reports that); 0 when the application
+ * sets the time, which is also what the generated code passes to its timer start then.
+ */
 export function timerMs(t: Timer): number {
-  return (t.after ?? t.every ?? 0) * TIMER_UNIT_MS[t.unit];
+  const n = t.after ?? t.every;
+  return typeof n === "number" && t.unit ? n * TIMER_UNIT_MS[t.unit] : 0;
 }
 
 export interface Pseudo {
@@ -202,11 +221,39 @@ export interface StateLayout {
    * lines need; the rest is hidden behind a marker. Omitted: as tall as its lines (diagram/action-block.ts).
    */
   actionsHeight?: number;
+  /**
+   * States only: how the regions are arranged inside the state. Omitted: stacked top-down in document order
+   * (`{ rows: [every region] }`).
+   */
+  split?: Split;
 }
 
-export interface RegionLayout {
-  /** Height of the region band inside its state. Omitted: fill the rest of the state. */
+/**
+ * A state's regions arranged as a tree of splits: `rows` stacks its items top-down, `cols` puts them side by side,
+ * left to right. An item is a region id or a split of the other direction. Every item takes its stored size along its
+ * split (a region's `h` in rows and `w` in cols, from `diagram.regions`; a nested split's own `h` or `w`); an item
+ * without one fills the rest.
+ */
+export interface SplitRows {
+  rows: (Id | SplitCols)[];
+  /** Its width as an item of a `cols` split. */
+  w?: number;
+}
+
+export interface SplitCols {
+  cols: (Id | SplitRows)[];
+  /** Its height as an item of a `rows` split. */
   h?: number;
+}
+
+export type Split = SplitRows | SplitCols;
+export type SplitItem = Id | Split;
+
+export interface RegionLayout {
+  /** Height of the region inside its state, as an item of a `rows` split. Omitted: fill the rest. */
+  h?: number;
+  /** Width of the region, as an item of a `cols` split. Omitted: fill the rest. */
+  w?: number;
   /** Draw the region's contents on a sheet of its own. */
   offPage?: true;
 }

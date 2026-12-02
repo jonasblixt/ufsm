@@ -16,10 +16,12 @@ import {
   GRID,
   PAPER_SIZES,
   PSEUDO_KINDS,
+  TIMER_APP,
   TIMER_UNITS,
   type Id,
   type Paper,
   type PseudoKind,
+  type State,
   type TimerUnit,
   type UfsmDocument,
 } from "../format/model";
@@ -27,20 +29,26 @@ import { ancestors, commonRegion, indexV1, type DocIndex } from "../model/doc-in
 import { transitionLabelBox } from "../diagram/label-layout";
 import { transitionLabel } from "../model/labels";
 import { drawingMetrics } from "../check/readability";
-import { edgeGeometry, routeInfo, vertexBox, type Box } from "../diagram/geometry";
+import { edgeGeometry, isOffPage, regionBoxes, routeInfo, vertexBox, type Box } from "../diagram/geometry";
 import { sideLength } from "../diagram/route";
 import {
   BAR_THICKNESS,
   NEW_BAR_LENGTH,
   PSEUDO_SIZE,
   addRegion,
+  splitRegion,
+  REGION_SIDES,
+  type RegionSide,
   addTransition,
   addVertex,
   cannotAdd,
   cannotConnect,
+  cannotReconnect,
   deleteElements,
+  reconnectTransition,
 } from "../edit/create";
 import {
+  MIN_BAND,
   cannotOffPage,
   moveVertices,
   resetJog,
@@ -77,8 +85,8 @@ import {
   timerDurationProblem,
   timerNameProblem,
 } from "../edit/props";
-import { addNote } from "../edit/annotations";
-import { growToFit } from "../edit/fit";
+import { addNote, annotationBounds, moveSelection } from "../edit/annotations";
+import { growToFit, setRegionSize } from "../edit/fit";
 import { layoutRegion } from "../edit/auto-layout";
 import { CODE_TARGETS, type CodeTarget } from "../format/options";
 import { C_TARGET_KEYS } from "../backends/c";
@@ -414,11 +422,26 @@ const pseudoAdd = command({
 const regionAdd = command({
   id: "region.add",
   label: "Add region",
-  doc: "Add a region at the bottom of a state (a second one makes the state orthogonal). The state grows. Returns its id.",
-  params: Type.Object({ state: Ref("the state"), name: opt(Type.String()) }, closed),
+  doc: "Add a region to a state (a second one makes the state orthogonal). side says where: below (the default, regions stacked top to bottom), above, right or left (side by side). Without beside the region is a row or column along that edge of the state, next to everything the state has, and the state grows. With beside (one of the state's regions) that region is split: the new one takes the half of its cell on that side, and the state grows only by what the region's contents do not leave. In document order the new region comes after what it is added to (below, right) or before it (above, left). Returns its id.",
+  params: Type.Object(
+    {
+      state: Ref("the state"),
+      name: opt(Type.String()),
+      side: opt(Type.Enum([...REGION_SIDES])),
+      beside: opt(Ref("a region of the state to split")),
+    },
+    closed,
+  ),
   run(ctx, p) {
     const s = resolveState(indexV1(ctx.doc), r(ctx, p.state));
-    const id = addRegion(ctx.doc, s.id, p.name !== undefined ? { name: p.name } : {})!;
+    const opts = { ...(p.name !== undefined ? { name: p.name } : {}), side: (p.side ?? "below") as RegionSide };
+    let id: Id;
+    if (p.beside !== undefined) {
+      const found = resolveRegion(indexV1(ctx.doc), r(ctx, p.beside));
+      if (!("region" in found) || !s.regions?.some((x) => x.id === found.region.id))
+        throw new AgentError(`'${p.beside}' is not a region of ${vertexPath(indexV1(ctx.doc), s.id)}`);
+      id = splitRegion(ctx.doc, found.region.id, opts)!;
+    } else id = addRegion(ctx.doc, s.id, opts)!;
     makeRoom(ctx.doc, s.id);
     return { id, text: `region ${regionPath(indexV1(ctx.doc), id)} (${id})` };
   },
@@ -466,10 +489,12 @@ const transitionAdd = command({
 const transitionSet = command({
   id: "transition.set",
   label: "Change transition",
-  doc: "Change a transition's (or an internal transition's) trigger, guard, actions or documentation. Fields left out stay; an empty list clears.",
+  doc: "Change a transition's (or an internal transition's) trigger, guard, actions or documentation, or move a transition's source or target to another vertex (from, to: it keeps its id, trigger, guard and actions; the moved end is placed automatically). Fields left out stay; an empty list clears.",
   params: Type.Object(
     {
       transition: Ref("transition id"),
+      from: opt(Ref("new source vertex")),
+      to: opt(Ref("new target vertex (not an initial state)")),
       on: opt(Type.String({ description: "trigger event or signal" })),
       auto: opt(Type.Boolean()),
       completion: opt(Type.Boolean()),
@@ -484,6 +509,21 @@ const transitionSet = command({
     const { doc } = ctx;
     const id = transitionId(ctx, p.transition);
     const internal = indexV1(doc).internals.has(id);
+    let moved = "";
+    for (const which of ["from", "to"] as const) {
+      const ref = p[which];
+      if (ref === undefined) continue;
+      const index = indexV1(doc);
+      const vertex = resolveVertex(index, r(ctx, ref));
+      const why = cannotReconnect(index, id, which, vertex);
+      if (why) throw new AgentError(why);
+      reconnectTransition(doc, id, which, vertex);
+    }
+    if (p.from !== undefined || p.to !== undefined) {
+      const after = indexV1(doc);
+      const t = after.transitions.get(id)!;
+      moved = `: ${vertexPath(after, t.from)} -> ${vertexPath(after, t.to)}`;
+    }
     if (p.no_trigger) {
       if (internal) throw new AgentError("an internal transition needs its event");
       setTrigger(doc, id, undefined);
@@ -503,7 +543,7 @@ const transitionSet = command({
       makeRoom(doc, owner);
     }
     if (!internal) roomForLabel(doc, id);
-    return { id, text: `changed ${id}` };
+    return { id, text: `changed ${id}${moved}` };
   },
 });
 
@@ -690,13 +730,21 @@ const internalAdd = command({
 const timerAdd = command({
   id: "timer.add",
   label: "Add timer",
-  doc: "Add a timer to a state: started on entry, stopped on exit, sends its event after (one-shot) or every (periodic) the duration. The application runs the clock.",
+  doc: 'Add a timer to a state: started on entry, stopped on exit, sends its event after (one-shot) or every (periodic) the duration. The application runs the clock. after or every "app": the application sets the time (no unit; generated code passes 0 ms and the application looks the timer up by name).',
   params: Type.Object(
     {
       state: Ref("the state"),
       event: Type.String({ description: "event sent on expiry (declared on first use)" }),
-      after: opt(Type.Integer({ minimum: 1, description: "one-shot duration" })),
-      every: opt(Type.Integer({ minimum: 1, description: "period" })),
+      after: opt(
+        Type.Union([Type.Integer({ minimum: 1 }), Type.Literal("app")], {
+          description: 'one-shot duration, or "app" (the application sets it)',
+        }),
+      ),
+      every: opt(
+        Type.Union([Type.Integer({ minimum: 1 }), Type.Literal("app")], {
+          description: 'period, or "app" (the application sets it)',
+        }),
+      ),
       unit: opt(Type.Enum([...TIMER_UNITS], { description: "default s" })),
       name: opt(Type.String({ description: "identifier (default timerN)" })),
     },
@@ -708,7 +756,9 @@ const timerAdd = command({
     const s = resolveState(indexV1(doc), r(ctx, p.state));
     const count = (p.after ?? p.every)!;
     const unit = (p.unit ?? "s") as TimerUnit;
-    const durWhy = timerDurationProblem(count, unit);
+    if (count === TIMER_APP && p.unit !== undefined)
+      throw new AgentError('a timer whose time the application sets ("app") has no unit: leave out unit');
+    const durWhy = count === TIMER_APP ? undefined : timerDurationProblem(count, unit);
     if (durWhy) throw new AgentError(durWhy);
     if (p.name !== undefined) {
       const nameWhy = timerNameProblem(indexV1(doc), p.name);
@@ -716,7 +766,11 @@ const timerAdd = command({
     }
     const event = triggerOf(doc, p.event, ctx.declared);
     const id = addTimer(doc, s.id, event, p.name !== undefined ? { name: p.name } : {})!;
-    setTimer(doc, id, { kind: p.after !== undefined ? "after" : "every", count, unit });
+    setTimer(doc, id, {
+      kind: p.after !== undefined ? "after" : "every",
+      count,
+      ...(count === TIMER_APP ? {} : { unit }),
+    });
     fitState(doc, s.id);
     makeRoom(doc, s.id);
     return { id, text: `timer ${id} in ${vertexPath(indexV1(doc), s.id)}` };
@@ -726,12 +780,14 @@ const timerAdd = command({
 const regionSet = command({
   id: "region.set",
   label: "Change region",
-  doc: "Name a region, or draw it on a sheet of its own (own_sheet: true) so a crowded composite state stays readable, or back inline.",
+  doc: "Name a region, or draw it on a sheet of its own (own_sheet: true) so a crowded composite state stays readable, or back inline. height and width set the size of a region's band inside its state (orthogonal regions are stacked top to bottom, or side by side where region.add put them to the right): the state grows or shrinks by the difference and what lies below or right of the band moves with its contents; a band never gets smaller than its contents need, and regions beside it reach as far as it does.",
   params: Type.Object(
     {
       region: Ref("region id, or a state with one region"),
       name: opt(Type.String()),
       own_sheet: opt(Type.Boolean()),
+      height: opt(Size("the band's height", MIN_BAND)),
+      width: opt(Size("the band's width", MIN_BAND)),
     },
     closed,
   ),
@@ -746,17 +802,40 @@ const regionSet = command({
       if (why) throw new AgentError(why);
       setOffPage(doc, id, p.own_sheet);
     }
-    return { id, text: `region ${regionPath(indexV1(doc), id)} (${id})` };
+    let band = "";
+    if (p.height !== undefined || p.width !== undefined) {
+      const index = indexV1(doc);
+      const owner = index.regions.get(id)?.owner;
+      if (!owner || isOffPage(index, id))
+        throw new AgentError(
+          `${regionPath(index, id)} is drawn on a sheet of its own: it has no band to size (only a region drawn inside its state has one)`,
+        );
+      const k = owner.regions!.findIndex((x) => x.id === id);
+      const notes: string[] = [];
+      if (p.width !== undefined) {
+        const got = setRegionSize(doc, id, "x", p.width);
+        if (got > p.width) notes.push(`its contents need a width of ${got}`);
+      }
+      if (p.height !== undefined) {
+        const got = setRegionSize(doc, id, "y", p.height);
+        if (got > p.height) notes.push(`its contents need ${got}`);
+      }
+      makeRoom(doc, owner.id);
+      const after = indexV1(doc);
+      const b = regionBoxes(after, after.vertices.get(owner.id)!.vertex as State)[k]!.box;
+      band = ` band [${b.x},${b.y} ${b.w}x${b.h}]${notes.length ? ` (${notes.join("; ")})` : ""}; ${vertexPath(after, owner.id)} ${box(after, owner.id)}`;
+    }
+    return { id, text: `region ${regionPath(indexV1(doc), id)} (${id})${band}` };
   },
 });
 
 const vertexMove = command({
   id: "vertex.move",
   label: "Move vertex",
-  doc: "Move a vertex with its contents: to an absolute top-left (x, y) or by (dx, dy). It stays inside its region's band; the enclosing states grow when it moves right or down past their edge. The reply names attached transitions whose ends stay pinned (transition.layout reset makes them automatic).",
+  doc: "Move a vertex with its contents: to an absolute top-left (x, y) or by (dx, dy). It stays inside its region's band; the enclosing states grow when it moves right or down past their edge. The reply names attached transitions whose ends stay pinned (transition.layout reset makes them automatic). A note or frame (its id, as inspect_machine lists them) moves the same way, but freely: it then belongs to the region under its top-left corner.",
   params: Type.Object(
     {
-      vertex: Ref("the vertex"),
+      vertex: Ref("the vertex, or a note or frame"),
       x: opt(Coord()),
       y: opt(Coord()),
       dx: opt(Delta()),
@@ -767,7 +846,20 @@ const vertexMove = command({
   run(ctx, p) {
     const { doc } = ctx;
     let index = indexV1(doc);
-    const id = resolveVertex(index, r(ctx, p.vertex));
+    const ref = r(ctx, p.vertex);
+    if (doc.diagram?.notes?.[ref] || doc.diagram?.frames?.[ref]) {
+      const a = annotationBounds(index, ref)!;
+      const kind = doc.diagram.notes?.[ref] ? "note" : "frame";
+      moveSelection(
+        doc,
+        [ref],
+        p.x !== undefined ? p.x - a.x : (p.dx ?? 0),
+        p.y !== undefined ? p.y - a.y : (p.dy ?? 0),
+      );
+      const b = annotationBounds(indexV1(doc), ref)!;
+      return { id: ref, text: `${kind} ${ref} [${b.x},${b.y} ${b.w}x${b.h}]` };
+    }
+    const id = resolveVertex(index, ref);
     const b = vertexBox(index, id);
     const dx = p.x !== undefined ? p.x - b.x : (p.dx ?? 0),
       dy = p.y !== undefined ? p.y - b.y : (p.dy ?? 0);

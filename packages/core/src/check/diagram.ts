@@ -8,7 +8,7 @@
  * drawing hard to read is in readability.ts.
  */
 import { ACTION_CHAR_W, ACTION_ICON, ACTION_ICON_GAP, actionBlock } from "../diagram/action-block";
-import { HEADER_H, isOffPage, vertexBox } from "../diagram/geometry";
+import { HEADER_H, isOffPage, usableSplit, vertexBox } from "../diagram/geometry";
 import { annotationTitle, sheetFit, sheetFitMessage } from "../diagram/sheet";
 import { elementSheet, noteRefs, referenceName } from "../diagram/annotations";
 import { documentIds } from "../format/ids";
@@ -34,6 +34,15 @@ export function checkDiagram(doc: UfsmDocument, index: DocIndex, duplicateIds: b
       if (!index.regions.has(id)) warn("stale-layout", `diagram has layout for unknown region '${id}'`, id);
     for (const id of Object.keys(dia.transitions))
       if (!index.transitions.has(id)) warn("stale-layout", `diagram has layout for unknown transition '${id}'`, id);
+    for (const { vertex } of index.vertices.values()) {
+      if (vertex.kind !== "state" || !dia.states[vertex.id]?.split) continue;
+      if (!usableSplit(index, vertex))
+        warn(
+          "split-regions",
+          `the split of state '${vertexName(index, vertex.id)}' does not name each of its regions once; they are drawn stacked`,
+          vertex.id,
+        );
+    }
     for (const id of index.vertices.keys())
       if (!dia.states[id]) warn("missing-layout", `state '${vertexName(index, id)}' has no diagram position`, id);
     // ---- fit on the sheet (needs every position and both ends of every transition)
@@ -65,9 +74,10 @@ export function checkDiagram(doc: UfsmDocument, index: DocIndex, duplicateIds: b
             vertex.id,
           );
         }
-        const first = vertex.regions?.[0];
-        if (!first || isOffPage(index, first.id)) continue;
-        const covered = first.states.find((c) => vertexBox(index, c.id).y < b.y + HEADER_H + block.height);
+        const covered = (vertex.regions ?? [])
+          .filter((r) => !isOffPage(index, r.id))
+          .flatMap((r) => r.states)
+          .find((c) => vertexBox(index, c.id).y < b.y + HEADER_H + block.height);
         if (covered) {
           warn(
             "actions-overlap",

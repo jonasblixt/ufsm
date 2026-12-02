@@ -12,7 +12,7 @@
  *       { "guards": { "g1": true }, "send": "e1", "expect": ["xA", "eB"], "active": ["B"] } ] }
  */
 import { UfsmFormatError } from "../format/errors";
-import type { Id, ModelOptions, UfsmDocument } from "../format/model";
+import { timerMsText, type Id, type ModelOptions, type UfsmDocument } from "../format/model";
 import {
   BEHAVIOUR_OPTIONS,
   defined,
@@ -52,9 +52,12 @@ export interface TraceStep {
   doc?: string;
 }
 
-/** How a timer start appears among a trace's action calls: `start:travel(20000 ms)`, `start:poll(every 500 ms)`. */
+/**
+ * How a timer start appears among a trace's action calls: `start:travel(20000 ms)`, `start:poll(every 500 ms)`, and
+ * `start:retry(app)`, `start:poll(every app)` for a timer whose time the application sets (started with 0 ms).
+ */
 export function timerStartCall(name: string, ms: number, periodic: boolean): string {
-  return `start:${name}(${periodic ? "every " : ""}${ms} ms)`;
+  return `start:${name}(${periodic ? "every " : ""}${timerMsText(ms)})`;
 }
 
 /** How a timer stop appears among a trace's action calls: `stop:travel`. */

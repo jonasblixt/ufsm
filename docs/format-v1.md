@@ -134,28 +134,35 @@ only the execution differs. See [semantics.md](semantics.md#internal-transitions
 A state's `timers` list holds timers the machine starts when the state is
 entered (after its `entry` actions) and stops when it is left (before its
 `exit` actions). The application runs them and, when one expires, sends its
-`event` through `process()`. They have no diagram layout: the editor lists
-them in the state's action block after `entry` and `exit`, as
-`20 s → eTravelTimeout` behind an icon that tells a one-shot timer from a
-periodic one (lists such as the CLI's write `t/travel(20 s, eTravelTimeout)`
-or `t/poll(every 500 ms, ePoll)`).
+`event` through `process()`. The duration is the model's, or the
+application's: `"app"` instead of a number leaves the time to the application
+(from its settings, say), and the model only says when the timer runs, whether
+it repeats and what it sends. They have no diagram layout: the editor lists
+them in the state's action block after `entry` and `exit`, by name, as
+`travel (20 s) → eTravelTimeout`, or `retry → eRetry` when the application
+sets the time, behind an icon that tells a one-shot timer from a periodic one
+(lists such as the CLI's write `t/travel(20 s, eTravelTimeout)`,
+`t/poll(every 500 ms, ePoll)` or `t/retry(app, eRetry)`).
 
 ```jsonc
 { "id": "tm1", "name": "travel", "after": 20, "unit": "s", "event": "ev3" }
 { "id": "tm2", "name": "poll", "every": 500, "unit": "ms", "event": "ev4", "doc": "…" }
+{ "id": "tm3", "name": "retry", "after": "app", "event": "ev5" }
 ```
 
 | Field | Meaning |
 |-------|---------|
 | `id` | Unique in the document like every id; new ones are `tm1`, `tm2`, … |
 | `name` | Identifier, unique among the machine's timers; it names the timer in generated code |
-| `after` / `every` | Exactly one: one-shot or periodic. A whole number from 1 up |
-| `unit` | `"ms"`, `"s"`, `"min"` or `"h"` (required) |
+| `after` / `every` | Exactly one: one-shot or periodic. A whole number from 1 up, or `"app"`: the |
+| | application sets the time (generated code starts it with 0 ms) |
+| `unit` | `"ms"`, `"s"`, `"min"` or `"h"`; required with a number, absent with `"app"` |
 | `event` | Id of a declared **event** (not a signal: signals are internal) |
 | `doc` | Optional |
 
-The duration in ms must fit an unsigned 32-bit integer (at most
-4 294 967 295 ms, about 49.7 days); the design rule check enforces it.
+A duration in ms must fit an unsigned 32-bit integer (at most
+4 294 967 295 ms, about 49.7 days); the design rule check enforces it. A time
+the application sets is not checked.
 No option turns timers on: generated code has a timer API exactly when the
 model has timers. See [semantics.md](semantics.md#timers).
 
@@ -315,6 +322,40 @@ actions, timers or internal transitions) an action block, then its
 regions stacked top-down. Each region takes `diagram.regions[id].h`; a region
 without `h` fills the rest of the state.
 
+### Regions side by side: `split`
+
+`diagram.states[id].split` (states only, optional) arranges the regions in a
+tree instead of one stack:
+
+```jsonc
+"states":  { "s1": { "x": 40, "y": 40, "w": 900, "h": 600,
+                     "split": { "cols": ["r1", { "rows": ["r2", "r3"], "w": 300 }, "r4"] } } },
+"regions": { "r1": { "w": 400 }, "r2": { "h": 200 } }
+```
+
+- A split is `{ "rows": [...] }` (its items stacked top-down) or
+  `{ "cols": [...] }` (side by side, left to right), with at least two
+  items. An item is a region id or a split of the other direction; a split
+  directly inside one of its own direction is an error.
+- Along its split every item takes its stored size: a region's is
+  `diagram.regions[id].h` in rows and `.w` in cols; a nested split carries its
+  own (`h` on a `cols` split inside rows, `w` on a `rows` split inside cols).
+  An item without one fills what is left, so the last item of a split usually
+  has none. Across its split an item spans it.
+- The split names every region of the state exactly once. One that does not
+  is not used: the regions are drawn stacked and the design rule check warns
+  (`split-regions`).
+- Without `split` the regions are rows in document order, and the writer
+  leaves out a split that says just that. A size on the root split means
+  nothing and is not written.
+- The arrangement is drawing only. What a machine does follows the order of
+  `regions` in the `machine` section (docs/semantics.md, document order); the
+  editor inserts a new region right after the one it was split from (right
+  before it when it is put above or to the left), so the tree read top-down
+  and left to right, depth first, is that order.
+- Coordinates do not change: a vertex is stored relative to the state that
+  owns its region, wherever the region lies inside it.
+
 ### Action block
 
 The action block lists, in this order, the entry actions, the exit actions,
@@ -346,7 +387,7 @@ block as drawn.
 
 The design rule check warns when a state is too low or too narrow for what
 its block shows (`actions-clipped`) and when the block reaches over a vertex
-in the state's first region (`actions-overlap`). Lines hidden by
+in one of the state's regions (`actions-overlap`). Lines hidden by
 `actionsHeight` are not reported.
 
 `orientation` applies to `fork`/`join` only (`vertical` by default).
@@ -496,7 +537,7 @@ duplicate state names in a region, two timers that can run at the same time (on 
 it, or states in orthogonal regions) firing the same event (`timer-same-event`), unused declarations, behaviour options
 under `targets`, API options there that are not `true`/`false` and an `out` that is not a folder name
 (`target-option`), a `target` that is not a code generator (`unknown-target`), stale or missing
-layout, and drawings that do not fit their sheet (outside the drawing frame,
+layout, a state's `split` that does not name each of its regions once (`split-regions`), and drawings that do not fit their sheet (outside the drawing frame,
 or over the title block; see "Drawing frame and title block"; a transition's label counts, its width estimated at
 7 units per character), notes, frames and arrows whose region or attached element does not exist
 (`annotation-region`, `arrow-ref`) or whose id another element has (`annotation-id`), a `{id}` in a note that names

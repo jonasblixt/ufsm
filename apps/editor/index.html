@@ -56,14 +56,16 @@
       <span id="status" class="status"></span>
       <span class="statusbar-fill"></span>
       <button id="agents-status" class="agents-status" type="button" hidden title="">
-        <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M4 6.5h8a1.5 1.5 0 0 1 1.5 1.5v4a1.5 1.5 0 0 1 -1.5 1.5h-8a1.5 1.5 0 0 1 -1.5 -1.5v-4a1.5 1.5 0 0 1 1.5 -1.5zM8 6.5V4M8 2.5v.01M6 10v.01M10 10v.01" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" /></svg>
-        <span>Agent</span>
+        <span class="dot" aria-hidden="true"></span>
+        <span>MCP</span>
       </button>
       <button id="sim-status" class="sim-status" type="button" hidden title="Show the simulator"></button>
       <button id="problems" class="problems" type="button" hidden title=""></button>
       <span id="zoom" class="zoom" hidden></span>
     </footer>
     <input id="file-input" type="file" accept=".ufsm,application/json" hidden />
+    <!-- File › Print puts its pages here; only this is shown when printing (style.css) -->
+    <div id="print-root" class="print-root" aria-hidden="true"></div>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

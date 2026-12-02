@@ -12,7 +12,10 @@ import type { Id } from "../format/model";
 export interface MachineHost {
   call?(name: string, id: Id): void;
   guard?(name: string, id: Id): boolean;
-  /** Start a timer (by name and id): one-shot, or periodic (the host re-arms it). On expiry the host sends its event. */
+  /**
+   * Start a timer (by name and id): one-shot, or periodic (the host re-arms it). On expiry the host sends its event.
+   * `ms` is 0 for a timer whose time the application sets (`"app"` in the model).
+   */
   timerStart?(name: string, id: Id, ms: number, periodic: boolean): void;
   /** Stop a timer; stopping one that is not running does nothing. */
   timerStop?(name: string, id: Id): void;

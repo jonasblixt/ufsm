@@ -32,7 +32,14 @@ export function createCommands(app: App): Commands {
   const hasDoc = (): boolean => ws.active !== undefined;
   const hasSelection = (): boolean => (ws.active?.selection.size ?? 0) > 0;
   const singleState = (): boolean => ws.single()?.kind === "state";
+  const stateOrRegion = (): boolean => singleState() || ws.singleRegion() !== undefined;
+  const canSplit = (): boolean => app.edits.splitTarget() !== undefined;
   const singleTransition = (): boolean => ws.singleTransition() !== undefined;
+  /** Esc: from a region back to its state, else nothing selected. */
+  const clearSelection = (): void => {
+    const owner = ws.singleRegion()?.owner;
+    ws.select(owner ? [owner.id] : []);
+  };
   const notRoot = (): boolean => !!ws.active && ws.active.sheet !== ws.active.index.doc.machine.root;
   const hasSteps = (): boolean => (ws.active?.sim?.steps.length ?? 0) > 0;
   /** File › Open Recent: the machines opened or saved last, the last one first. */
@@ -90,7 +97,7 @@ export function createCommands(app: App): Commands {
       },
       submenu: recentMenu,
     },
-    { id: "save", label: "Save", keys: "S", run: () => void app.files.saveModel(), enabled: hasDoc },
+    { id: "save", label: "Save", keys: "Ctrl+S", run: () => void app.files.saveModel(), enabled: hasDoc },
     { id: "saveAs", label: "Save As…", keys: "Shift+S", run: () => void app.files.saveModel(true), enabled: hasDoc },
     {
       id: "generate",
@@ -107,6 +114,7 @@ export function createCommands(app: App): Commands {
       run: () => app.settings.setExportFrame(!app.settings.settings.exportFrame),
       checked: () => app.settings.settings.exportFrame,
     },
+    { id: "print", label: "Print…", run: () => void app.files.print(), enabled: hasDoc },
     { id: "closeMachine", label: "Close Machine", run: () => void app.files.closeDoc(ws.active), enabled: hasDoc },
     { id: "openSettings", label: "Settings", run: () => app.shell.showPanelTab("settings") },
     { id: "exit", label: "Exit", run: () => void windowControls.close(), enabled: () => inTauri },
@@ -185,7 +193,7 @@ export function createCommands(app: App): Commands {
       enabled: singleTransition,
     },
     { id: "selectAll", label: "Select All", keys: "Ctrl+A", run: () => app.nav.selectAll(), enabled: hasDoc },
-    { id: "clearSelection", label: "Clear Selection", keys: "Esc", run: () => ws.select([]), enabled: hasSelection },
+    { id: "clearSelection", label: "Clear Selection", keys: "Esc", run: clearSelection, enabled: hasSelection },
     {
       id: "turnBar",
       label: "Turn Fork/Join",
@@ -198,7 +206,7 @@ export function createCommands(app: App): Commands {
       label: "Region on Its Own Sheet",
       keys: "E Shift+O",
       run: () => app.edits.toggleOffPage(),
-      enabled: singleState,
+      enabled: stateOrRegion,
     },
     // Add
     ...(
@@ -224,7 +232,33 @@ export function createCommands(app: App): Commands {
       run: () => app.pickTool(t as ToolId),
       enabled: hasDoc,
     })),
-    { id: "addRegion", label: "Region", keys: "A R", run: () => app.edits.addRegionOrTool(), enabled: hasDoc },
+    { id: "addRegion", label: "Region Below", keys: "A R", run: () => app.edits.addRegionOrTool(), enabled: hasDoc },
+    ...(
+      [
+        ["addRegionAbove", "Region Above", "above"],
+        ["addRegionLeft", "Region to the Left", "left"],
+        ["addRegionRight", "Region to the Right", "right"],
+      ] as const
+    ).map(([id, label, side]): Command => ({
+      id,
+      label,
+      run: () => app.edits.addRegionOrTool(side),
+      enabled: stateOrRegion,
+    })),
+    ...(
+      [
+        ["splitRegionLeft", "Split Region Left", "S R L", "left"],
+        ["splitRegionRight", "Split Region Right", "S R R", "right"],
+        ["splitRegionUp", "Split Region Up", "S R U", "above"],
+        ["splitRegionDown", "Split Region Down", "S R D", "below"],
+      ] as const
+    ).map(([id, label, keys, side]): Command => ({
+      id,
+      label,
+      keys,
+      run: () => app.edits.splitSelectedRegion(side),
+      enabled: canSplit,
+    })),
     {
       id: "addBendPoint",
       label: "Bend Point",
@@ -392,6 +426,7 @@ export function createCommands(app: App): Commands {
       "-",
       "exportSvg",
       "toggleExportFrame",
+      "print",
       "-",
       "closeMachine",
       "-",
@@ -420,6 +455,14 @@ export function createCommands(app: App): Commands {
     menu("Add", [
       ...tools(["state", "transition", "straight"]),
       "addRegion",
+      "addRegionAbove",
+      "addRegionLeft",
+      "addRegionRight",
+      "-",
+      "splitRegionLeft",
+      "splitRegionRight",
+      "splitRegionUp",
+      "splitRegionDown",
       "-",
       ...tools(["initial", "final", "shallow-history", "deep-history", "fork", "join", "terminate"]),
       "-",

@@ -818,14 +818,15 @@ body {
   display: none;
 }
 
-/* An AI agent is connected (Settings › Agents): a quiet marker, as the problems count. */
+/* An AI agent is connected (Settings › Agents): a green dot and "MCP"; the dot pulses while the agent works (it may
+   change the machine) and blinks while a call runs. */
 .statusbar .agents-status {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: 6px;
   font: inherit;
   padding: 1px 8px;
-  color: var(--aqua);
+  color: var(--fg4);
   white-space: nowrap;
   background: none;
   border: 1px solid transparent;
@@ -835,6 +836,34 @@ body {
 
 .statusbar .agents-status:hover {
   background: var(--bg1);
+}
+
+.agents-status .dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--green);
+}
+
+.agents-status.working {
+  color: var(--fg);
+}
+
+.agents-status.working .dot {
+  animation: agent-blink 1s ease-in-out infinite alternate;
+}
+
+.agents-status.busy .dot {
+  animation: agent-blink 0.3s ease-in-out infinite alternate;
+}
+
+@keyframes agent-blink {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0.15;
+  }
 }
 
 .agents-status[hidden] {
@@ -2225,4 +2254,42 @@ button.problem:not(:disabled):hover {
 
 .note-edit::placeholder {
   color: var(--fg4);
+}
+
+/* ================================================================ printing */
+
+/* File › Print (print.ts): paper shows the pages in the print root, one sheet each, and nothing of the window. A page
+   is as wide as the paper and never taller, so a sheet is scaled to fit paper of another size or shape. */
+.print-root {
+  display: none;
+}
+
+@media print {
+  html,
+  body {
+    display: block;
+    height: auto;
+    background: none;
+  }
+
+  body > :not(.print-root) {
+    display: none !important;
+  }
+
+  .print-root {
+    display: block;
+  }
+
+  .print-page {
+    display: block;
+    width: 100%;
+    height: auto;
+    max-height: 100vh;
+    object-fit: contain;
+    break-after: page;
+  }
+
+  .print-page:last-child {
+    break-after: auto;
+  }
 }

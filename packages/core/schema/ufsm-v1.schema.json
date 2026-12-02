@@ -149,21 +149,19 @@
       "additionalProperties": false
     },
     "timer": {
-      "description": "A timer of a state, started after its entry actions and stopped before its exit actions; when it expires the application sends `event` through process(). Exactly one of after and every.",
+      "description": "A timer of a state, started after its entry actions and stopped before its exit actions; when it expires the application sends `event` through process(). Exactly one of after and every: a number of units (with unit), or \"app\" when the application sets the time (without unit).",
       "type": "object",
-      "required": ["id", "name", "unit", "event"],
+      "required": ["id", "name", "event"],
       "properties": {
         "id": { "$ref": "#/definitions/id" },
         "name": { "type": "string" },
         "after": {
-          "description": "One-shot: expires once, this many units after the start.",
-          "type": "integer",
-          "minimum": 1
+          "description": "One-shot: expires once, this many units after the start, or after a time the application sets.",
+          "anyOf": [{ "type": "integer", "minimum": 1 }, { "type": "string", "const": "app" }]
         },
         "every": {
-          "description": "Periodic: expires every this many units until stopped.",
-          "type": "integer",
-          "minimum": 1
+          "description": "Periodic: expires every this many units until stopped, or every period the application sets.",
+          "anyOf": [{ "type": "integer", "minimum": 1 }, { "type": "string", "const": "app" }]
         },
         "unit": { "$ref": "#/definitions/timerUnit" },
         "event": { "$ref": "#/definitions/id" },
@@ -171,10 +169,23 @@
       },
       "additionalProperties": false,
       "not": { "required": ["after", "every"] },
-      "anyOf": [{ "required": ["after"] }, { "required": ["every"] }],
+      "anyOf": [
+        { "required": ["after", "unit"], "properties": { "after": { "type": "integer" } } },
+        { "required": ["every", "unit"], "properties": { "every": { "type": "integer" } } },
+        {
+          "required": ["after"],
+          "properties": { "after": { "const": "app" } },
+          "not": { "required": ["unit"] }
+        },
+        {
+          "required": ["every"],
+          "properties": { "every": { "const": "app" } },
+          "not": { "required": ["unit"] }
+        }
+      ],
       "errorMessage": {
         "not": "expected exactly one of 'after' or 'every'",
-        "anyOf": "expected exactly one of 'after' or 'every'"
+        "anyOf": "expected exactly one of 'after' or 'every': a number with a 'unit', or \"app\" (the application sets the time) without one"
       }
     },
     "timerUnit": { "enum": ["ms", "s", "min", "h"] },
@@ -232,13 +243,57 @@
         "w": { "type": "number" },
         "h": { "type": "number" },
         "orientation": { "enum": ["horizontal", "vertical"] },
-        "actionsHeight": { "type": "number" }
+        "actionsHeight": { "type": "number" },
+        "split": { "$ref": "#/definitions/split" }
       },
       "additionalProperties": false
     },
+    "splitRows": {
+      "description": "Items stacked top-down: region ids and cols splits. A region's height is diagram.regions[id].h; w is this split's width inside a cols split.",
+      "type": "object",
+      "required": ["rows"],
+      "properties": {
+        "rows": {
+          "type": "array",
+          "items": {
+            "anyOf": [{ "$ref": "#/definitions/id" }, { "$ref": "#/definitions/splitCols" }]
+          },
+          "minItems": 2,
+          "errorMessage": { "minItems": "a split has at least two items" }
+        },
+        "w": { "type": "number" }
+      },
+      "additionalProperties": false
+    },
+    "splitCols": {
+      "description": "Items side by side, left to right: region ids and rows splits. A region's width is diagram.regions[id].w; h is this split's height inside a rows split.",
+      "type": "object",
+      "required": ["cols"],
+      "properties": {
+        "cols": {
+          "type": "array",
+          "items": {
+            "anyOf": [{ "$ref": "#/definitions/id" }, { "$ref": "#/definitions/splitRows" }]
+          },
+          "minItems": 2,
+          "errorMessage": { "minItems": "a split has at least two items" }
+        },
+        "h": { "type": "number" }
+      },
+      "additionalProperties": false
+    },
+    "split": {
+      "description": "How a state's regions are arranged: a tree of rows and cols splits naming every region of the state once. Absent: stacked top-down in document order.",
+      "anyOf": [{ "$ref": "#/definitions/splitRows" }, { "$ref": "#/definitions/splitCols" }],
+      "errorMessage": "expected exactly one of 'rows' or 'cols'"
+    },
     "regionLayout": {
       "type": "object",
-      "properties": { "h": { "type": "number" }, "offPage": { "$ref": "#/definitions/flag" } },
+      "properties": {
+        "h": { "type": "number" },
+        "w": { "type": "number" },
+        "offPage": { "$ref": "#/definitions/flag" }
+      },
       "additionalProperties": false
     },
     "edgeEnd": {

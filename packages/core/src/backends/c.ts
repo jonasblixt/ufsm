@@ -41,6 +41,7 @@ import {
   type Lines,
   type Prepared,
   type Printed,
+  timerDurationComment,
 } from "./common";
 
 export interface COptions extends CommonOptions {
@@ -572,6 +573,7 @@ function cHeader(ctx: CContext): string {
     hasQueue,
     hasTerminate,
     hasTimers,
+    hasAppTimers,
     checkSteps,
   } = ctx;
   const guard = `UFSM_${identifier(file).toUpperCase()}_H`;
@@ -613,6 +615,10 @@ function cHeader(ctx: CContext): string {
     hl(` * should be delivered. On expiry, pass ${prefix}timer_event(timer) to ${prefix}process().`);
     hl(` * Both are called inside ${prefix}init(), ${prefix}reset() and ${prefix}process(): they must not`);
     hl(" * block or call the machine.");
+    if (hasAppTimers) {
+      hl(' * ms is 0 for a timer whose time the application sets ("app" in the model): the');
+      hl(" * application looks its duration up by the timer.");
+    }
   }
   if (trace) {
     hl(` * ${prefix}trace() is called inside ${prefix}init(), ${prefix}reset() and ${prefix}process()`);
@@ -658,9 +664,7 @@ function cHeader(ctx: CContext): string {
     hl("/* Timers: started when their state is entered, stopped when it is left. */");
     hl(`enum ${prefix}timer {`);
     ir.timers.forEach((t, i) =>
-      hl(
-        `    ${timerConst(i)} = ${i}, /* ${t.periodic ? "every" : "after"} ${t.ms} ms -> ${comment(ir.events[t.event]!.name)} */`,
-      ),
+      hl(`    ${timerConst(i)} = ${i}, /* ${timerDurationComment(t)} -> ${comment(ir.events[t.event]!.name)} */`),
     );
     hl("};");
     hl(`#define ${P}TIMER_COUNT ${ir.timers.length}`);

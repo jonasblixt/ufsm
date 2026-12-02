@@ -48,7 +48,9 @@
       { "id": "ev42", "name": "eKey_P" },
       { "id": "ev43", "name": "eKey_f1" },
       { "id": "ev44", "name": "eMouseBack" },
-      { "id": "ev45", "name": "eKey_B" }
+      { "id": "ev45", "name": "eKey_B" },
+      { "id": "ev46", "name": "eKey_u" },
+      { "id": "ev47", "name": "eKey_d" }
     ],
     "signals": [
       { "id": "sig1", "name": "sPlace" },
@@ -148,7 +150,13 @@
       { "id": "act89", "name": "generate" },
       { "id": "act90", "name": "toolNote" },
       { "id": "act91", "name": "toolArrow" },
-      { "id": "act92", "name": "toolFrame" }
+      { "id": "act92", "name": "toolFrame" },
+      { "id": "act93", "name": "hintSplit" },
+      { "id": "act94", "name": "hintSplitRegion" },
+      { "id": "act95", "name": "splitRegionUp" },
+      { "id": "act96", "name": "splitRegionDown" },
+      { "id": "act97", "name": "splitRegionLeft" },
+      { "id": "act98", "name": "splitRegionRight" }
     ],
     "guards": [
       { "id": "grd1", "name": "ctrl" },
@@ -162,7 +170,8 @@
       { "id": "grd9", "name": "paletteConnect" },
       { "id": "grd10", "name": "validSource" },
       { "id": "grd11", "name": "validTarget" },
-      { "id": "grd12", "name": "singleBar" }
+      { "id": "grd12", "name": "singleBar" },
+      { "id": "grd13", "name": "stateOrRegion" }
     ]
   },
   "machine": {
@@ -187,7 +196,12 @@
                   "name": "Tools",
                   "internal": [
                     { "id": "t4", "on": "ev1", "do": [{ "call": "act1" }] },
-                    { "id": "t5", "on": "ev2", "do": [{ "call": "act2" }] },
+                    {
+                      "id": "t5",
+                      "on": "ev2",
+                      "guard": [{ "call": "grd1" }],
+                      "do": [{ "call": "act2" }]
+                    },
                     { "id": "t6", "on": "ev3", "do": [{ "call": "act3" }] },
                     {
                       "id": "t110",
@@ -379,7 +393,7 @@
                     {
                       "id": "t52",
                       "on": "ev12",
-                      "guard": [{ "call": "grd2" }],
+                      "guard": [{ "call": "grd13" }],
                       "do": [{ "call": "act44" }, { "emit": "sig4" }]
                     },
                     {
@@ -497,8 +511,52 @@
                     {
                       "id": "t104",
                       "on": "ev36",
-                      "guard": [{ "call": "grd2" }],
+                      "guard": [{ "call": "grd13" }],
                       "do": [{ "call": "act79" }, { "emit": "sig4" }]
+                    }
+                  ]
+                },
+                {
+                  "id": "s23",
+                  "kind": "state",
+                  "name": "Split",
+                  "entry": [{ "call": "act93" }],
+                  "exit": [{ "call": "act11" }],
+                  "regions": [
+                    {
+                      "id": "r5",
+                      "states": [
+                        { "id": "s24", "kind": "initial" },
+                        { "id": "s25", "kind": "state", "name": "What" },
+                        {
+                          "id": "s26",
+                          "kind": "state",
+                          "name": "Region",
+                          "entry": [{ "call": "act94" }],
+                          "internal": [
+                            {
+                              "id": "t127",
+                              "on": "ev46",
+                              "do": [{ "call": "act95" }, { "emit": "sig4" }]
+                            },
+                            {
+                              "id": "t128",
+                              "on": "ev47",
+                              "do": [{ "call": "act96" }, { "emit": "sig4" }]
+                            },
+                            {
+                              "id": "t129",
+                              "on": "ev38",
+                              "do": [{ "call": "act97" }, { "emit": "sig4" }]
+                            },
+                            {
+                              "id": "t130",
+                              "on": "ev12",
+                              "do": [{ "call": "act98" }, { "emit": "sig4" }]
+                            }
+                          ]
+                        }
+                      ]
                     }
                   ]
                 }
@@ -785,7 +843,18 @@
         "guard": [{ "call": "grd1", "not": true }, { "in": "s8" }]
       },
       { "id": "t106", "from": "s22", "to": "s4", "on": "sig4" },
-      { "id": "t107", "from": "s22", "to": "s4", "on": "ev8" }
+      { "id": "t107", "from": "s22", "to": "s4", "on": "ev8" },
+      { "id": "t125", "from": "s24", "to": "s25" },
+      { "id": "t126", "from": "s25", "to": "s26", "on": "ev12" },
+      {
+        "id": "t131",
+        "from": "s4",
+        "to": "s23",
+        "on": "ev2",
+        "guard": [{ "call": "grd1", "not": true }, { "in": "s8" }]
+      },
+      { "id": "t132", "from": "s23", "to": "s4", "on": "sig4" },
+      { "id": "t133", "from": "s23", "to": "s4", "on": "ev8" }
     ]
   },
   "diagram": {
@@ -799,6 +868,10 @@
       "s6": { "x": 1800, "y": 1030, "w": 170, "h": 130 },
       "s19": { "x": 2270, "y": 1030, "w": 420, "h": 480 },
       "s22": { "x": 2772, "y": 1030, "w": 400, "h": 170 },
+      "s23": { "x": 3270, "y": 1070, "w": 790, "h": 310 },
+      "s24": { "x": 40, "y": 150, "w": 20, "h": 20 },
+      "s25": { "x": 160, "y": 120, "w": 160, "h": 80 },
+      "s26": { "x": 420, "y": 120, "w": 330, "h": 150 },
       "s7": { "x": 40, "y": 115, "w": 20, "h": 20 },
       "s8": { "x": 110, "y": 110, "w": 420, "h": 230 },
       "s9": { "x": 674, "y": 110, "w": 170, "h": 70 },
@@ -1098,6 +1171,29 @@
         "to": { "side": "bottom", "offset": 148 },
         "via": [[2852, 1906], [730, 1906]],
         "label": { "x": 800, "y": 1860, "w": 2060 }
+      },
+      "t125": { "route": "s" },
+      "t126": { "route": "s" },
+      "t131": {
+        "route": "s",
+        "from": { "side": "top", "offset": 404 },
+        "to": { "side": "top", "offset": 80 },
+        "jog": { "y": 860 },
+        "label": { "x": 1914, "y": -52, "w": 2348 }
+      },
+      "t132": {
+        "route": "s",
+        "from": { "side": "bottom", "offset": 60 },
+        "to": { "side": "bottom", "offset": 180 },
+        "jog": { "y": 1950 },
+        "label": { "x": 38, "y": -56, "w": 2552 }
+      },
+      "t133": {
+        "route": "s",
+        "from": { "side": "bottom", "offset": 80 },
+        "to": { "side": "bottom", "offset": 196 },
+        "jog": { "y": 1990 },
+        "label": { "x": 22, "y": -56, "w": 2556 }
       }
     }
   },

@@ -608,6 +608,107 @@ describe("agent tools", () => {
     assert.equal((await callTool(host, "screenshot")).isError, true, "a host without a renderer says so");
   });
 
+  it("begin_work and end_work reach a host that shows them, and answer on one that does not", async () => {
+    const said: string[] = [];
+    class Shown extends MemoryHost {
+      beginWork(what: string) {
+        said.push(`begin ${what}`);
+      }
+      endWork() {
+        said.push("end");
+      }
+    }
+    const host = new Shown();
+    assert.equal((await callTool(host, "begin_work", { what: "adding the fault states" })).isError, undefined);
+    assert.equal((await callTool(host, "end_work")).isError, undefined);
+    assert.deepEqual(said, ["begin adding the fault states", "end"]);
+    assert.equal((await callTool(host, "begin_work", {})).isError, true, "what is required");
+    const plain = new MemoryHost();
+    assert.equal((await callTool(plain, "begin_work", { what: "x" })).isError, undefined);
+    assert.equal((await callTool(plain, "end_work")).isError, undefined);
+  });
+
+  it("what the user changed between two calls is told once, and an edit sent without knowing it is refused", async () => {
+    // a host with a user: it remembers the machine as each call left it, as the editor does
+    class Shared extends MemoryHost {
+      seen: { doc: UfsmDocument | undefined } | undefined;
+      userChange() {
+        const was = this.seen;
+        this.seen = undefined;
+        return was?.doc && was.doc !== this.m?.doc ? ({ kind: "edited", before: was.doc } as const) : undefined;
+      }
+      async call(name: string, args: Record<string, unknown> = {}) {
+        const r = await callTool(this, name, args);
+        this.seen = { doc: this.m?.doc };
+        return r;
+      }
+      user(recipe: (doc: UfsmDocument) => void) {
+        const work = structuredClone(this.m!.doc);
+        recipe(work);
+        this.m = { ...this.m!, doc: work };
+      }
+    }
+    const all = (r: { content: unknown[] }) => r.content.map((c) => (c as { text?: string }).text ?? "").join("\n");
+    const host = new Shared();
+    host.m = { doc: dimmer(), dirty: false };
+    assert.doesNotMatch(all(await host.call("inspect_machine")), /the user changed/, "nothing to tell at first");
+    const add = { commands: [{ command: "state.add", params: { name: "Fault", below: "Off" } }] };
+
+    host.user((doc) => runSteps(doc, [{ command: "state.set", params: { state: "Off", name: "Standby" } }]));
+    const refused = await host.call("batch", add);
+    assert.equal(refused.isError, true);
+    assert.match(all(refused), /batch was not run, nothing was changed/);
+    assert.match(all(refused), /the user changed the machine since your last call \(the model too\)/);
+    assert.match(all(refused), /Standby/, "it says what changed");
+    assert.equal(indexV1(host.m.doc).vertices.size, indexV1(dimmer()).vertices.size, "nothing was added");
+    const again = await host.call("batch", {
+      commands: [{ command: "state.add", params: { name: "Fault", below: "Standby" } }],
+    });
+    assert.equal(again.isError, undefined, "told once: the call runs when sent again");
+    assert.doesNotMatch(all(again), /the user changed/);
+
+    // a call that only reads runs, with the note after its own reply
+    const nudge = (doc: UfsmDocument) =>
+      void runSteps(doc, [{ command: "vertex.move", params: { vertex: "Fault", dx: 40 } }]);
+    host.user(nudge);
+    const read = await host.call("inspect_machine");
+    assert.equal(read.isError, undefined);
+    assert.match((read.content[0] as { text: string }).text, /^machine "dimmer"/);
+    assert.match(all(read), /the user changed the machine since your last call \(the drawing only\)/);
+
+    // a dry run changes nothing, so it runs; undo would take back the user's change, so it does not
+    host.user(nudge);
+    assert.equal(
+      (await host.call("batch", { commands: [{ command: "state.add", params: { name: "Spare" } }], dry_run: true }))
+        .isError,
+      undefined,
+    );
+    host.user(nudge);
+    const undo = await host.call("undo");
+    assert.equal(undo.isError, true);
+    assert.match(all(undo), /would now undo or redo the user's change/);
+
+    // an edit the user took back leaves nothing to tell
+    host.user(() => {});
+    const same = await host.call("call_command", { id: "vertex.move", params: { vertex: "Fault", dx: 10 } });
+    assert.equal(same.isError, undefined);
+
+    // another machine made current
+    class Tabs extends MemoryHost {
+      userChange() {
+        return { kind: "switched" } as const;
+      }
+    }
+    const tabs = new Tabs();
+    tabs.m = { doc: dimmer(), path: "/x/dimmer.ufsm", dirty: false };
+    const switched = await callTool(tabs, "batch", add);
+    assert.equal(switched.isError, true);
+    assert.match(
+      all(switched),
+      /made another machine the current one since your last call: "dimmer" \(file \/x\/dimmer.ufsm\)/,
+    );
+  });
+
   it("every tool has a closed input schema and a title", () => {
     for (const t of AGENT_TOOLS) {
       assert.equal((t.inputSchema as { additionalProperties?: boolean }).additionalProperties, false, t.name);
@@ -784,6 +885,37 @@ describe("agent placement and replies (review 2026-11-29)", () => {
     assert.match(free, /0: laid out t\d+: free route\n1: laid out t\d+: S route, automatic/);
   });
 
+  it("transition.set moves a transition's source or target and keeps the rest", async () => {
+    const host = new MemoryHost();
+    await host.open();
+    const index = indexV1(host.m!.doc);
+    const t2 = host.m!.doc.machine.transitions.find(
+      (x) => x.from === resolveVertex(index, "Off") && x.to === resolveVertex(index, "On"),
+    )!;
+    const was = structuredClone(t2);
+    const order = host.m!.doc.machine.transitions.map((x) => x.id);
+    const moved = t(
+      await callTool(host, "batch", {
+        commands: [{ command: "transition.set", params: { transition: t2.id, to: "On/High" } }],
+      }),
+    );
+    assert.match(moved, new RegExp(`changed ${t2.id}: Off -> On/High`));
+    const now = host.m!.doc.machine.transitions.find((x) => x.id === t2.id)!;
+    assert.deepEqual(now, { ...was, to: resolveVertex(indexV1(host.m!.doc), "On/High") });
+    assert.deepEqual(
+      host.m!.doc.machine.transitions.map((x) => x.id),
+      order,
+    );
+    const initial = [...index.vertices.values()].find((v) => v.vertex.kind === "initial")!.vertex.id;
+    const refused = t(
+      await callTool(host, "batch", {
+        commands: [{ command: "transition.set", params: { transition: t2.id, to: initial } }],
+      }),
+    );
+    assert.match(refused, /initial state cannot be the target/);
+    assert.equal(host.m!.doc.machine.transitions.find((x) => x.id === t2.id)!.to, now.to);
+  });
+
   it("transition.layout pins ends to sides and places the jog: a line drawn by hand", async () => {
     const host = new MemoryHost();
     host.newMachine("m");
@@ -908,5 +1040,113 @@ describe("agent placement and replies (review 2026-11-29)", () => {
     const level = resolveRegion(index, "On/Level");
     assert.ok("region" in level && level.region.name === "Level");
     assert.equal(vertexPath(index, resolveVertex(index, "On/Level/Low")), "On/Low");
+  });
+});
+
+describe("agent band heights and notes", () => {
+  const t = (r: { content: unknown[] }) => (r.content[0] as { text: string }).text;
+  /** dimmer with On split into Level and Fan, a note over Fan's state, laid out. */
+  function banded(): UfsmDocument {
+    const doc = dimmer();
+    runSteps(doc, [
+      { command: "region.set", params: { region: "On", name: "Level" } },
+      { command: "region.add", params: { state: "On", name: "Fan" } },
+      { command: "region.add", params: { state: "On", name: "Pump" } },
+      { command: "pseudo.add", params: { kind: "initial", in: "On/Fan" } },
+      { command: "state.add", params: { name: "Spin", in: "On/Fan" } },
+      { command: "transition.add", params: { from: "On/Fan/initial", to: "On/Fan/Spin" } },
+      { command: "pseudo.add", params: { kind: "initial", in: "On/Pump" } },
+      { command: "state.add", params: { name: "Run", in: "On/Pump" } },
+      { command: "transition.add", params: { from: "On/Pump/initial", to: "On/Pump/Run" } },
+      { command: "layout.region", params: {} },
+    ]);
+    return doc;
+  }
+  const bands = (doc: UfsmDocument): Box[] => {
+    const index = indexV1(doc);
+    const on = index.vertices.get(resolveVertex(index, "On"))!.vertex;
+    assert.equal(on.kind, "state");
+    return regionBoxes(index, on as Extract<typeof on, { kind: "state" }>).map((b) => b.box);
+  };
+
+  it("region.set height sizes one band; the state and the bands below follow with their contents", () => {
+    const doc = banded();
+    const index = indexV1(doc);
+    const [, fan0, pump0] = bands(doc);
+    const on0 = vertexBox(index, resolveVertex(index, "On"));
+    const run0 = vertexBox(index, resolveVertex(index, "On/Pump/Run"));
+    const reply = runSteps(doc, [{ command: "region.set", params: { region: "On/Fan", height: fan0!.h + 200 } }]);
+    assert.match(reply.results[0]!.text, /band \[\d+,\d+ \d+x\d+\]; On \[/);
+    const after = indexV1(doc);
+    const [, fan1, pump1] = bands(doc);
+    assert.equal(fan1!.h, fan0!.h + 200);
+    assert.equal(pump1!.h, pump0!.h, "the band below keeps its height");
+    assert.equal(pump1!.y, pump0!.y + 200);
+    assert.equal(vertexBox(after, resolveVertex(after, "On")).h, on0.h + 200);
+    assert.equal(vertexBox(after, resolveVertex(after, "On/Pump/Run")).y, run0.y + 200, "contents move with the band");
+    // shrinking stops at what the contents need, and says so
+    const small = runSteps(doc, [{ command: "region.set", params: { region: "On/Fan", height: 40 } }]);
+    assert.match(small.results[0]!.text, /its contents need \d+/);
+    const [, fan2, pump2] = bands(doc);
+    const spin = vertexBox(indexV1(doc), resolveVertex(indexV1(doc), "On/Fan/Spin"));
+    assert.ok(fan2!.y + fan2!.h >= spin.y + spin.h, "the band still holds its state");
+    assert.equal(pump2!.h, pump0!.h);
+    assert.equal(pump2!.y, fan2!.y + fan2!.h);
+    assert.deepEqual(checkV1(doc), []);
+    // a region on a sheet of its own has no band
+    runSteps(doc, [{ command: "region.set", params: { region: "On/Fan", own_sheet: true } }]);
+    assert.throws(
+      () => runSteps(doc, [{ command: "region.set", params: { region: "On/Fan", height: 300 } }]),
+      /sheet of its own/,
+    );
+  });
+
+  it("inspect_machine shows bands and notes, flags a note over a state; vertex.move moves a note", async () => {
+    const host = new MemoryHost();
+    await host.open();
+    host.m = { ...host.m!, doc: banded() };
+    const spin = vertexBox(indexV1(host.m.doc), resolveVertex(indexV1(host.m.doc), "On/Fan/Spin"));
+    await callTool(host, "batch", {
+      commands: [
+        { command: "note.add", params: { text: "why it spins\nmore", in: "On/Fan", at: { x: spin.x, y: spin.y } } },
+      ],
+    });
+    const ins = t(await callTool(host, "inspect_machine"));
+    assert.match(ins, /region r\d+ "Fan" {2}band \[\d+,\d+ \d+x\d+\]/);
+    assert.match(ins, /sheets:\n {2}1 "dimmer" region r0: 8 lines, \d+ straight, \d+ jogs, \d+ bends, \d+ crossings/);
+    const note = Object.keys(host.m.doc.diagram!.notes!)[0]!;
+    assert.match(ins, new RegExp(`${note} note in On/Fan {2}\\[[^\\]]+\\] {2}"why it spins" {2}\\(over On/Fan/Spin`));
+    const moved = t(
+      await callTool(host, "batch", {
+        commands: [{ command: "vertex.move", params: { vertex: note, x: 40, y: 640 } }],
+      }),
+    );
+    assert.match(moved, new RegExp(`note ${note} \\[40,640 `));
+    assert.doesNotMatch(t(await callTool(host, "inspect_machine")), /\(over /);
+  });
+});
+
+describe("agent timers whose time the application sets", () => {
+  it('timer.add takes "app" without a unit; inspect_machine says the application sets the time', () => {
+    const doc = dimmer();
+    runSteps(doc, [
+      { command: "timer.add", params: { state: "Off", name: "retry", after: "app", event: "eRetry" } },
+      { command: "timer.add", params: { state: "Off", name: "poll", every: "app", event: "ePoll" } },
+    ]);
+    const off = doc.machine.root.states.find((v) => v.kind === "state" && v.name === "Off");
+    assert.ok(off?.kind === "state");
+    assert.deepEqual(
+      off.timers!.map((t) => [t.name, t.after, t.every, t.unit]),
+      [
+        ["retry", "app", undefined, undefined],
+        ["poll", undefined, "app", undefined],
+      ],
+    );
+    assert.deepEqual(checkV1(doc), []);
+    assert.throws(
+      () =>
+        runSteps(doc, [{ command: "timer.add", params: { state: "Off", after: "app", unit: "s", event: "eRetry" } }]),
+      /has no unit/,
+    );
   });
 });

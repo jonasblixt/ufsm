@@ -43,6 +43,8 @@ const KEYS: Record<string, EditorFsmEvent> = {
   t: EditorFsmEvent.eKey_t,
   i: EditorFsmEvent.eKey_i,
   h: EditorFsmEvent.eKey_h,
+  u: EditorFsmEvent.eKey_u,
+  d: EditorFsmEvent.eKey_d,
   H: EditorFsmEvent.eKey_H,
   F: EditorFsmEvent.eKey_F,
   T: EditorFsmEvent.eKey_T,

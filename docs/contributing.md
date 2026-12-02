@@ -14,6 +14,10 @@ make most.
 - Every source file starts with the SPDX licence header (a test checks it); generated code never does.
 - Behaviour changes come with tests. A change to what a model *does* updates [semantics.md](semantics.md), the
   interpreter and a trace in `tests/traces/` together, the trace's expectations worked out from the document by hand.
+- A change an AI agent would use when drawing a machine (a command or tool in `packages/core/src/agent/`, a modelling
+  feature, a design or readability rule, what the automatic layout does) updates the skill in `skills/ufsm-modeling/`
+  in the same change: agents only use what it tells them about. Run its examples through the MCP server after
+  ([mcp.md](mcp.md)).
 - Model files are written by the canonical writer only: `npm run ufsm -- fmt <file>`, never by hand.
 - Commit messages: a subject under ~60 characters with an area prefix (`core:`, `editor:`, `gen/c:`, `test:`, `docs:`,
   `ci:`), a short body only when the reason is not obvious.

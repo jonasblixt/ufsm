@@ -10,6 +10,7 @@ import { useLayoutEffect, useState } from "preact/hooks";
 import {
   internalTransitionLabel,
   timerText,
+  TIMER_APP,
   TIMER_UNITS,
   triggerLabel,
   vertexName,
@@ -39,6 +40,7 @@ import {
   timerNameProblem,
   timerDurationProblem,
 } from "@ufsm/core/edit";
+import { regionBoxes } from "@ufsm/core/diagram";
 import { annotationKind, annotationTitle, stateLayout } from "@ufsm/core/diagram";
 import { ANNOTATION_NAMES, AnnotationProps } from "./annotations";
 import { type FocusField, type PanelOps, type PanelDoc } from "./types";
@@ -104,12 +106,16 @@ function InternalProps({ index, t, ops }: { index: DocIndex; t: InternalTransiti
 function TimerProps({ index, t, ops }: { index: DocIndex; t: Timer; ops: PanelOps }) {
   const count = t.after ?? t.every ?? 1;
   const kind = t.every !== undefined ? "every" : "after";
+  const unit = t.unit ?? "s";
   const countProblem = (v: string): string | undefined =>
-    /^\s*\d+\s*$/.test(v) ? timerDurationProblem(Number(v), t.unit) : "A whole number from 1 up is needed.";
-  const pickUnit = (unit: TimerUnit): void => {
-    const problem = timerDurationProblem(count, unit);
-    if (problem) ops.say(`${count} ${unit}: ${problem}`);
-    else ops.edit((d) => setTimer(d, t.id, { unit }));
+    /^\s*\d+\s*$/.test(v) ? timerDurationProblem(Number(v), unit) : "A whole number from 1 up is needed.";
+  // the unit list's last choice is "set by the application": the count goes, and comes back as 1 of a picked unit
+  const pickUnit = (picked: TimerUnit | typeof TIMER_APP): void => {
+    if (picked === TIMER_APP) return void ops.edit((d) => setTimer(d, t.id, { count: TIMER_APP }));
+    if (count === TIMER_APP) return void ops.edit((d) => setTimer(d, t.id, { count: 1, unit: picked }));
+    const problem = timerDurationProblem(count, picked);
+    if (problem) ops.say(`${count} ${picked}: ${problem}`);
+    else ops.edit((d) => setTimer(d, t.id, { unit: picked }));
   };
   return (
     <details class="internal">
@@ -140,19 +146,27 @@ function TimerProps({ index, t, ops }: { index: DocIndex; t: Timer; ops: PanelOp
               <option value="after">after</option>
               <option value="every">every</option>
             </select>
-            <TextInput
-              cls="text count"
-              label="Duration"
-              value={String(count)}
-              validate={countProblem}
-              onCommit={(v) => ops.edit((d) => setTimer(d, t.id, { count: Number(v) }))}
-            />
-            <select aria-label="Unit" value={t.unit} onChange={(e) => pickUnit(e.currentTarget.value as TimerUnit)}>
+            {count !== TIMER_APP && (
+              <TextInput
+                cls="text count"
+                label="Duration"
+                value={String(count)}
+                validate={countProblem}
+                onCommit={(v) => ops.edit((d) => setTimer(d, t.id, { count: Number(v) }))}
+              />
+            )}
+            <select
+              aria-label="Unit"
+              value={count === TIMER_APP ? TIMER_APP : unit}
+              title={count === TIMER_APP ? "The application sets the time: the start passes 0 ms" : undefined}
+              onChange={(e) => pickUnit(e.currentTarget.value as TimerUnit | typeof TIMER_APP)}
+            >
               {TIMER_UNITS.map((u) => (
                 <option key={u} value={u}>
                   {u}
                 </option>
               ))}
+              <option value={TIMER_APP}>set by the application</option>
             </select>
           </span>
         </Field>
@@ -336,6 +350,67 @@ function StateProps({
   );
 }
 
+/** A region of a state, selected on the canvas (a second click inside the selected state). */
+function RegionProps({ index, r, owner, ops }: { index: DocIndex; r: Region; owner: State; ops: PanelOps }) {
+  const offPage = index.doc.diagram?.regions[r.id]?.offPage === true;
+  const box = regionBoxes(index, owner).find((b) => b.region.id === r.id)?.box;
+  return (
+    <>
+      <Section title="General">
+        <Field label="Name">
+          <TextInput
+            label="Region name"
+            placeholder="(region)"
+            value={r.name ?? ""}
+            onCommit={(v) => ops.edit((d) => renameRegion(d, r.id, v.trim()))}
+          />
+        </Field>
+        <Field label="Id">{r.id}</Field>
+        <Field label="State">
+          <Link id={owner.id} text={vertexName(index, owner.id)} ops={ops} />
+        </Field>
+        <Field label="Contents">
+          {r.states.length} {r.states.length === 1 ? "vertex" : "vertices"}
+        </Field>
+        {box && !offPage && (
+          <Field label="Size">
+            {box.w} × {box.h}
+          </Field>
+        )}
+        <label class="check" title="Draw this region's contents on a sheet of their own">
+          <input
+            type="checkbox"
+            checked={offPage}
+            onChange={(e) => {
+              const on = e.currentTarget.checked;
+              const why = on ? cannotOffPage(index, r.id) : undefined;
+              if (why) {
+                e.currentTarget.checked = false;
+                ops.say(why);
+              } else ops.edit((d) => setOffPage(d, r.id, on));
+            }}
+          />
+          on a sheet of its own
+        </label>
+      </Section>
+      <Section title="Split">
+        <div class="none">
+          The new region takes half of this one: Add › Split Region Left, Right, Up or Down (s r u, s r d, s r l, s r
+          r).
+        </div>
+        <button
+          type="button"
+          class="add"
+          title={`Delete this region and the ${r.states.length} vertices in it`}
+          onClick={() => ops.edit((d) => void deleteElements(d, [r.id]))}
+        >
+          Delete region
+        </button>
+      </Section>
+    </>
+  );
+}
+
 function PseudoProps({
   index,
   v,
@@ -490,6 +565,17 @@ export function Properties({
   const v = index.vertices.get(id)?.vertex;
   const t = index.transitions.get(id);
   const note = annotationKind(index, id);
+  const picked = index.regions.get(id);
+  if (picked?.owner)
+    return (
+      <div key={id}>
+        <div class="pheader">
+          <span class="kind">Region</span>
+          <span class="name">{picked.region.name || "(unnamed)"}</span>
+        </div>
+        <RegionProps index={index} r={picked.region} owner={picked.owner} ops={ops} />
+      </div>
+    );
   if (note)
     return (
       <div key={id}>

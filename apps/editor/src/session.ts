@@ -98,7 +98,12 @@ export class DocSession {
     this.sheet = index.regions.get(this.sheet.id)?.region ?? index.doc.machine.root;
     this.selection = new Set(
       [...this.selection].filter(
-        (id) => index.vertices.has(id) || index.transitions.has(id) || isAnnotation(index, id),
+        (id) =>
+          index.vertices.has(id) ||
+          index.transitions.has(id) ||
+          isAnnotation(index, id) ||
+          // a region of a state (never the root)
+          index.regions.get(id)?.owner !== undefined,
       ),
     );
     if (recheck) this.diagnostics = checkV1(index.doc, index);

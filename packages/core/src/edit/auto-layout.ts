@@ -66,9 +66,12 @@ import {
   edgeGeometry,
   edgeOrigin,
   isOffPage,
+  isRegionSplit,
   isSheet,
   regionBoxes,
+  regionTree,
   routeInfo,
+  type RegionItem,
   sheetOfRegion,
   sheetOfVertex,
   vertexBox,
@@ -77,6 +80,7 @@ import {
 } from "../diagram/geometry";
 import { diagramOf, followTransitions, limitsOf, moveVertices, regionLayoutOf } from "./layout";
 import { growToFit } from "./fit";
+import { storeSize } from "./split-tree";
 import { checkReadability, drawingMetrics } from "../check/readability";
 import { BAR_THICKNESS, NEW_BAR_LENGTH, NEW_STATE_H, NEW_STATE_W, PSEUDO_SIZE } from "./create";
 
@@ -1107,24 +1111,63 @@ function sizeComposite(ctx: Ctx, s: State): void {
     else if (!ctx.skipOffPage) arrangeSheet(ctx, r);
   }
   index = indexV1(doc);
-  const w = up(Math.max(preferredWidth(index, s), ...[...inline.values()].map((a) => a.w)), SIZE_STEP);
+  // what every item of the state's split needs: a region its arranged contents, rows the widest item and the sum of
+  // the heights, columns the sum of the widths and the tallest item
+  const tree = regionTree(index, s)!;
+  const stacked = tree.items.every((x) => !isRegionSplit(x)) && tree.dir === "rows";
+  const needs = new Map<RegionItem, { w: number; h: number }>();
+  const need = (item: RegionItem): { w: number; h: number } => {
+    let n: { w: number; h: number };
+    if (!isRegionSplit(item)) {
+      const a = inline.get(item.region.id);
+      // beside other regions a region is at least as wide as its name (a stack takes that from the state's width)
+      const name = stacked
+        ? 0
+        : (item.region.name?.length ?? 0) * REGION_NAME_CHAR_W + 2 * GRID + (a ? 0 : OFF_PAGE_MARKER_W);
+      n = { w: up(Math.max(a?.w ?? 0, name)), h: a ? up(a.h) : OFF_PAGE_BAND };
+    } else {
+      const parts = item.items.map(need);
+      const sum = (f: (p: { w: number; h: number }) => number): number => parts.reduce((t, p) => t + f(p), 0);
+      n =
+        item.dir === "rows"
+          ? { w: Math.max(...parts.map((p) => p.w)), h: sum((p) => p.h) }
+          : { w: sum((p) => p.w), h: Math.max(...parts.map((p) => p.h)) };
+    }
+    needs.set(item, n);
+    return n;
+  };
+  const root = need(tree);
+  const w = up(Math.max(preferredWidth(index, s), root.w), SIZE_STEP);
   const l = layoutEntry(doc, index, s.id);
   l.w = w;
-  let y = HEADER + blockAt(index, s, w).height;
-  regions.forEach((r, k) => {
-    const arranged = inline.get(r.id);
-    const h = arranged ? up(arranged.h) : OFF_PAGE_BAND;
-    for (const [id, p] of arranged?.pos ?? []) {
-      const cl = layoutEntry(doc, index, id);
-      cl.x = p.x;
-      cl.y = y + p.y;
+  const top = HEADER + blockAt(index, s, w).height;
+  // place: along a split every item gets what it needs and the last one the rest; across it, the split's extent
+  const place = (item: RegionItem, x: number, y: number, bw: number, bh: number): void => {
+    if (!isRegionSplit(item)) {
+      for (const [id, p] of inline.get(item.region.id)?.pos ?? []) {
+        const cl = layoutEntry(doc, index, id);
+        cl.x = x + p.x;
+        cl.y = y + p.y;
+      }
+      return;
     }
-    const rl = regionLayoutOf(doc, r.id);
-    if (k < regions.length - 1) rl.h = h;
-    else delete rl.h;
-    y += h;
-  });
-  l.h = up(y, SIZE_STEP);
+    const rows = item.dir === "rows";
+    let at = rows ? y : x;
+    const end = rows ? y + bh : x + bw;
+    item.items.forEach((child, k) => {
+      const last = k === item.items.length - 1;
+      const n = needs.get(child)!;
+      const size = last ? end - at : rows ? n.h : n.w;
+      const raw = isRegionSplit(child) ? child.node! : child.region.id;
+      storeSize(doc, item.dir, raw, last ? undefined : size);
+      if (rows) place(child, x, at, bw, size);
+      else place(child, at, y, size, bh);
+      at += size;
+    });
+  };
+  diagramOf(doc);
+  place(tree, 0, top, w, root.h);
+  l.h = up(top + root.h, SIZE_STEP);
 }
 
 // ---------------------------------------------------------------- routes

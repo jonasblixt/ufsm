@@ -824,3 +824,97 @@ Measured over the 21 valid legacy models (864 KB):
   are computed live): spans are now kept as numbers. The compare tool and the stale-server notice came from a
   subagent (agent/compare.ts, cli/mcp/versions.ts, cli/mcp/code-version.ts; tests compare.test.ts, versions.test.ts).
   transition.layout's label now puts the text exactly where asked (the anchor snaps; the text is corrected after).
+- 2026-12-01 A4f, the skill after docs/layout-feedback-2026-12-01.md: SKILL.md gets a "Decide the sheets" step before
+  the layout (dense regions on their own sheet also when everything fits) and a polish step measured by line counts;
+  the style guide's Polishing is one ordered list with the command for each step instead of two case reports. Two of
+  the person's changes had no agent command, so they are now: `region.set {height}` (edit/fit.ts `setBandHeight`; the
+  bands below move with their contents, never below `minBandHeight`) and `vertex.move` on a note or frame
+  (`moveSelection`). `inspect_machine` shows the bands of orthogonal regions, a "notes and frames" section (a note
+  over a state is marked), and each sheet's line counts (drawingMetrics), so a polish can be measured without running
+  layout.region again. `growBand` now moves the notes of the bands below too (it moved only their vertices).
+- 2026-12-02 Version 0.13.0 set everywhere docs/releasing.md lists (not committed or tagged). Timers whose time the
+  application sets: `"app"` for `after`/`every` without a unit (schema with four `anyOf` shapes, so a number needs a
+  unit and "app" refuses one); `timerMs` gives 0 and 0 flows unchanged to the generated `timer_start`; `timerMsText`
+  (format/model.ts, so ir/print can use it) writes `app` in traces, `ufsm run`, simulate and the simulator log; backends
+  share `timerDurationComment` and document the 0 under `hasAppTimers` (ir/analyze.ts), so models without such timers
+  generate byte-identical code. Action block: every timer by name, the time in parentheses when the model has one;
+  timers in a 300-wide state no longer fit two to a line, so the action-block tests (unit and browser) count 10 lines
+  where they counted 9; no repo model's findings changed (only test_timers.ufsm has timers). Random models draw "app"
+  from a stream of their own (20% of timers), leaving the earlier corpus as it was. test_timers_app.ufsm + trace,
+  hand-derived from semantics.md; Properties › Timers has "set by the application" as the unit list's last choice
+  (browser check, 489 passed).
+- 2026-12-02 M-SPLIT, regions side by side: `diagram.states[id].split` is a tree of `rows` and `cols` (strictly
+  alternating, two items at least) over the state's region ids; an item's size along its split is the region's `h`/`w`
+  or a nested split's own, an item without one fills the rest; no split means rows in document order and the writer
+  leaves the default out. Geometry reads the tree (`regionTree`, `regionBoxes`, `regionDividers`; a split that does not
+  name every inline region once is drawn stacked and reported as `split-regions`). Edits in `edit/split-tree.ts`: when
+  an edge moves, the items reaching it take the difference (`reachEdge` works in absolute positions, because stored
+  sizes of converted files need not add up to the state); `followRegions` needs the places from before the change
+  (`regionPlaces`), a DocIndex is no snapshot. `splitRegion`/`addRegion {side}` put the new region right after the one
+  split in `machine`, so the tree read top-down, left to right is document order (not a checked rule yet: Jonas decides
+  after trying it). Editor: Add › Region Below (A R) and Region to the Right (no key), the region tool splits the
+  region under the pointer, vertical dividers drag like the horizontal ones. Agent: `region.add {side, beside}`,
+  `region.set {width}`. `test/split.test.ts` (19 tests, one of random edits checking that cells tile the state, contents
+  stay inside and files round-trip). Not run: the browser check (no Playwright on this machine) and the real UI. The
+  test "keeps the committed v1 conversions in sync" fails on an uncommitted edit of examples/dhcpclient.ufsm (t8's guard
+  lost its `not`), which is not part of this work.
+- 2026-12-02 M-SPLIT second round (Jonas, after looking at poetato's system.ufsm): Add region and Split region are now
+  two commands. Core: `RegionSide` has `above` and `left` (the new region comes first in its split and before its
+  anchor in `machine`; the anchor's contents follow through `followRegions`); `splitRegion` inserts the new region at
+  half the cell and then gives the old region `whole - half` with `setRegionSize`, which stops at what its contents
+  need, so the state grows only by what is missing. Editor: a region id can be the selection (`ws.singleRegion()`; the
+  session keeps ids of regions that have an owner; `regionIn` in canvas/pointer.ts turns the second click into the
+  region; handles.ts maps a selected region to its state for handles and the move grip; render.ts outlines the cell;
+  Esc steps back to the state; Properties and the status line show the region). The region tool only adds a region
+  below the clicked state again (`regionSide` is gone). editor.ufsm: composite state Split {Direction, Vertical,
+  Horizontal} after `s [!ctrl(), <Idle>]`, guard `stateOrRegion` on `a r` and `e O`, save only with Ctrl; written by
+  a script through the agent commands (`transition.set` grew Tools and Add by 10: set back with `vertex.resize`), its
+  three long lines pinned by hand as the others on that sheet. tests/traces/editor.json: the split keys step by step,
+  derived by hand. Not run: the browser check (its `s` for save is now `Control+s`, and it has new checks for
+  `s v r`, `s h u` and Esc that have never run) and the real UI.
+- 2026-12-02 Split keys changed to `s r u`, `s r d`, `s r l`, `s r r` (Jonas: the keys follow the menu text, Split Region
+  Up): editor.ufsm's Split is now {What, Region} (`r`, then the side; the second `r` of `s r r` is "right"), rebuilt
+  by the same script from the model before the first split keys; hints, menu key labels, Properties text, KEYMAP.md,
+  the trace and the browser check (`s r r`, `s r u`; still never run) follow.
+- 2026-12-02 Moving a transition's end to another vertex (Jonas; the E4 follow-up). Core (`edit/create.ts`):
+  `cannotReconnect` (the rules of cannotConnect for the end that moves; an initial state's own transition does not
+  count against moving its target) and `reconnectTransition` (changes `from`/`to` in place; a free route's bend points
+  and label are stored again against the region now containing both ends, an S route drops its jog, a self-transition
+  becomes the automatic loop). Editor: `reconnectTargetAt` in hit.ts decides slide or move per pointer position (the
+  drag keeps it in `drag.reconnect`), `drawOverlay` outlines the target, the status line says where the end goes or
+  why not; a refused target leaves the preview equal to the document at drag start. No change to editor.ufsm. Agent:
+  `transition.set {from, to}`. Tests in create.test.ts, agent.test.ts and the editor's workspace.test.ts. Not run: the
+  browser check (no Playwright on this machine; no checks added to it) and the real UI.
+- 2026-12-02 Print (Jonas: "New feature: Print"). `print.ts`: `printJob` (page size in pt from the paper, one
+  `sheetSvg` per sheet with the frame and `paper: PRINT_PAPER`), `pageCss`, `mountPrintJob` (a `<style>` with the
+  `@page` rule and one `<img class="print-page">` per sheet from blob URLs, decoded before the dialog opens).
+  `sheetSvg` got `paper` (replaces the theme's paper and every canvas color equal to it). style.css: `.print-root`
+  hidden on screen, alone in print media; a page is 100% wide, at most 100vh high, `object-fit: contain`. files.ts
+  `print()`/`printJob()`, pages removed on `afterprint` (not on macOS, where the shell prints), command `print` in
+  the File menu, `window.ufsm.printJob()`, shell command `print_window` (`WebviewWindow::print`). Checked with
+  headless Edge `--print-to-pdf` on a page built from the real stylesheet and canvas.ufsm's job: 26 sheets give 26
+  pages at 1684 x 1190 pt (A2), vector with text, and 26 pages on Tabloid landscape and A4 portrait (scaled, centred).
+  Tests: print 3; browser check: 5 for print. The browser check ran on this machine (Playwright and Chromium in a
+  scratch folder): 500 pass, 0 fail, which is also the first run of M-SPLIT's region select and split checks.
+- 2026-12-02 MCP marker (Jonas: a green dot with "MCP", blinking on activity). The status bar's "Agent" marker
+  (robot icon, aqua) is a green dot and "MCP"; still shown only while an agent is connected. `AgentController.running`
+  (calls being answered); the shell blinks the dot while one runs and 900 ms after the last (most calls are over at
+  once), from `update` on any change. docs/mcp.md. Browser check: 2 checks added, not run (no Playwright found).
+- 2026-12-02 Skill refined for the day's additions (Jonas). SKILL.md: regions under each other or side by side are
+  decided when they are added (step 3; the layout keeps the arrangement, no command changes it), `transition.set
+  {from, to}` instead of delete and add, `timer.add` with `"app"` and a name, `region.add` `side`/`beside` and the
+  reading order, the example's regions side by side, two entries under "Things that go wrong". Style guide: rule 8
+  (when to stack, when side by side), `width` in Polishing 2, the layout does not rearrange regions. The example and
+  the new commands were run on the headless host (as written: 0 errors, 0 warnings).
+- 2026-12-02 The MCP skill is maintained with every change (Jonas: "make it a general habit"): working agreement in
+  CLAUDE.md, `.claude/rules/agents.md` (what calls for an update, how to write it, the headless check; loads with the
+  agent layer, the MCP server and the skill), a rule under "Every change" in docs/contributing.md.
+- 2026-12-02 A6 Working at the same time (Jonas: indications when Claude starts and finishes, "I see a risk that I
+  change something at the same time"). Core: tools `begin_work`/`end_work`, `AgentHost.beginWork/endWork/userChange`,
+  `userChangeNote` (compareDocuments of the document the agent last worked on and the current one, 12 lines at
+  most; nothing when the user took the edit back), `callTool` asks the host before every call: an editing call is
+  refused once with the note, any other gets it after its own reply. Editor: `AgentController.working` (any call
+  starts it, `WORK_IDLE_MS` 2 min, ends with the last client and with the channel), `seen` (session and document
+  after each call, compared by identity), marker classes `working` (1 s pulse) and `busy` (0.3 s blink),
+  `window.ufsm.agentWorking()`. Skill: "Working beside the user", steps 2 and 10; server INSTRUCTIONS; docs/mcp.md
+  "Working at the same time". Tests: core agent 2; browser check 7 (not run). Checked headless: both tools answer.

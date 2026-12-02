@@ -5,7 +5,8 @@
  * Machines as files: open (v0 files are converted in memory and never overwritten silently), File › New, save and
  * save as (the first save of a new machine names it after its file), close (asking first when there are unsaved
  * changes). Each open machine gets its tab and its section in the explorer. The desktop app remembers the machines
- * opened or saved last (File › Open Recent). File › Export SVG writes the sheet shown as a drawing (export-svg.ts).
+ * opened or saved last (File › Open Recent). File › Export SVG writes the sheet shown as a drawing (export-svg.ts);
+ * File › Print sends every sheet to the system's print dialog (print.ts).
  */
 import { UfsmFormatError, loadModel, serializeV1, type DocIndex, type LoadedModel } from "@ufsm/core";
 import { sheetInfo } from "@ufsm/core/diagram";
@@ -19,8 +20,10 @@ import {
   confirmDiscard,
   forgetRecent,
   inTauri,
+  isMac,
   openModelFile,
   openRecentFile,
+  printWindow,
   readModelPath,
   recentFiles,
   samePath,
@@ -28,6 +31,7 @@ import {
   saveTextFile,
   type OpenedFile,
 } from "./platform";
+import { mountPrintJob, printJob, type PrintJob } from "./print";
 import { canvasSvgMeasure } from "./render";
 import type { DocSession } from "./session";
 import { buildTree, type Tree } from "./tree";
@@ -57,6 +61,10 @@ export interface Files {
   sheetSvg(frame?: boolean): string | undefined;
   /** File › Export SVG: write the sheet shown to a file the user picks. */
   exportSvg(): Promise<void>;
+  /** The active machine as File › Print lays it out: one page per sheet. */
+  printJob(): PrintJob | undefined;
+  /** File › Print: every sheet of the active machine through the system's print dialog. */
+  print(): Promise<void>;
 }
 
 export function createFiles(app: App): Files {
@@ -64,6 +72,7 @@ export function createFiles(app: App): Files {
   const explorerEl = el<HTMLElement>("explorer");
   const explorerEmptyEl = el<HTMLElement>("explorer-empty");
   const fileInput = el<HTMLInputElement>("file-input");
+  const printRootEl = el<HTMLElement>("print-root");
   let recent: readonly string[] = [];
 
   /** Put a path first in the recent list (desktop only; a failure only costs the list entry). */
@@ -162,6 +171,20 @@ export function createFiles(app: App): Files {
       // No file name in the title block before File › New's first save, as on the canvas.
       ...(d.untitled ? {} : { fileName: d.fileName }),
     });
+
+  const jobOf = (d: DocSession | undefined): PrintJob | undefined =>
+    d &&
+    printJob(d.index, {
+      theme: exportTheme(app.settings.settings.theme),
+      measure: canvasSvgMeasure(),
+      ...(d.untitled ? {} : { fileName: d.fileName }),
+    });
+
+  /** Takes the pages of the last print out of the window. */
+  let clearPrint = (): void => undefined;
+  // Where the webview prints by itself the pages can go once the dialog closes. macOS prints through the shell,
+  // which may still be reading the window then: there they stay until the next print.
+  if (!(isMac && inTauri)) window.addEventListener("afterprint", () => clearPrint());
 
   /**
    * Write a machine to `target`, or to a file the user picks (undefined). Returns the path written, or undefined when
@@ -278,6 +301,19 @@ export function createFiles(app: App): Files {
         if (written) app.shell.setStatus(`Exported ${baseName(written)}`);
       } catch (e) {
         app.shell.setStatus(`Export failed: ${String(e)}`);
+        console.error(e);
+      }
+    },
+    printJob: () => jobOf(ws.active),
+    print: async () => {
+      const job = jobOf(ws.active);
+      if (!job) return;
+      try {
+        clearPrint();
+        clearPrint = await mountPrintJob(printRootEl, job);
+        await printWindow();
+      } catch (e) {
+        app.shell.setStatus(`Print failed: ${String(e)}`);
         console.error(e);
       }
     },

@@ -14,7 +14,7 @@ import { sheetBounds } from "./hit";
 import { renderSheet } from "./render";
 import type { ThemeSetting } from "./settings";
 import { estimatedMeasure, SvgContext, type SvgMeasure } from "./svg";
-import { C, resolveTheme, withCanvasTheme, type ResolvedTheme } from "./theme";
+import { C, resolveTheme, withCanvasTheme, type CanvasColor, type ResolvedTheme } from "./theme";
 
 /** Space around the diagram when the frame is left out (sheet units). */
 export const EXPORT_MARGIN = 20;
@@ -26,6 +26,8 @@ export interface SvgExportOptions {
   fileName?: string;
   /** Diagram colors (`exportTheme`). */
   theme: ResolvedTheme;
+  /** The paper's color instead of the theme's, also for what the theme draws in its paper's color (printing: white). */
+  paper?: string;
   measure?: SvgMeasure;
 }
 
@@ -53,6 +55,11 @@ export function sheetSvg(index: DocIndex, sheet: Region, opts: SvgExportOptions)
   const svg = new SvgContext(measure);
   withCanvasTheme(opts.theme, () => {
     // the background is the paper, also around a diagram exported without its frame
+    if (opts.paper !== undefined) {
+      // whatever the theme draws in its paper's color (a state's fill in most) stays the paper's
+      const themes = C.paper;
+      for (const k of Object.keys(C) as CanvasColor[]) if (C[k] === themes) C[k] = opts.paper;
+    }
     C.background = C.paper;
     renderSheet(svg.asCanvas(), index, sheet, { x: -box.x, y: -box.y, scale: 1 }, box.w, box.h, {
       frame: opts.frame,

@@ -36,6 +36,10 @@ const COMMAND_ACTIONS = [
   "undo",
   "redo",
   "addRegion",
+  "splitRegionLeft",
+  "splitRegionRight",
+  "splitRegionUp",
+  "splitRegionDown",
   "addBendPoint",
   "deleteSelection",
   "copy",
@@ -56,6 +60,8 @@ const COMMAND_ACTIONS = [
 const HINTS = {
   zoom: "z: f fit sheet · n 100% · Esc cancel",
   jump: "j: a up one level · r root · Esc cancel",
+  split: "s: r split region · Esc cancel",
+  splitRegion: "s r: split the region, the new one going u up · d down · l left · r right · Esc cancel",
   edit: "e: n name · t trigger · r turn fork/join · O region on its own sheet · Esc cancel",
   add: "a: s state · t S transition · l straight transition · r region · i initial · f final · h history · H deep history · F fork · j join · T terminate · v bend point · e entry · x exit · g guard · a action · Esc cancel",
 };
@@ -71,12 +77,15 @@ export function keyActions(app: App, input: InputState) {
     closePanels: () => undefined,
     hintZoom: hint(HINTS.zoom),
     hintJump: hint(HINTS.jump),
+    hintSplit: hint(HINTS.split),
+    hintSplitRegion: hint(HINTS.splitRegion),
     hintAdd: hint(HINTS.add),
     hintEdit: hint(HINTS.edit),
     hintClear: () => app.ws.changed("chrome"),
     ctrl: () => input.ctrl,
     shift: () => input.shift,
     singleState: () => app.ws.single()?.kind === "state",
+    stateOrRegion: () => app.ws.single()?.kind === "state" || app.ws.singleRegion() !== undefined,
     singleTransition: () => app.ws.singleTransition() !== undefined,
     singleBar: () => {
       const v = app.ws.single();

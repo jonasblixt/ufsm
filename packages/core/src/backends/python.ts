@@ -44,6 +44,7 @@ import {
   type Lines,
   type Prepared,
   type Printed,
+  timerDurationComment,
 } from "./common";
 
 export interface PythonOptions extends CommonOptions {
@@ -487,10 +488,7 @@ function pyPreamble(ctx: PyContext, w: Lines): void {
     line(1, '"""Timers: started when their state is entered, stopped when it is left."""');
     line(0, "");
     ir.timers.forEach((t, i) =>
-      line(
-        1,
-        `${timerMember[i]} = ${i}  # ${t.periodic ? "every" : "after"} ${t.ms} ms -> ${comment(ir.events[t.event]!.name)}`,
-      ),
+      line(1, `${timerMember[i]} = ${i}  # ${timerDurationComment(t)} -> ${comment(ir.events[t.event]!.name)}`),
     );
     line(0, "");
     line(0, "");
@@ -546,7 +544,10 @@ function pyHandler(ctx: PyContext, w: Lines): void {
     line(2, '"""Start a timer: it expires once, or every ms until stopped (the handler re-arms it).');
     line(0, "");
     line(2, `On expiry, pass ${timerEventFn}(timer) to process(). Called inside reset() and process():`);
-    line(2, 'it must not block or call the machine."""');
+    if (ctx.hasAppTimers) {
+      line(2, "it must not block or call the machine. ms is 0 for a timer whose time the application sets:");
+      line(2, 'look its duration up by the timer."""');
+    } else line(2, 'it must not block or call the machine."""');
     line(2, "...");
     line(0, "");
     line(1, `def timer_stop(self, timer: ${timerCls}) -> None:`);

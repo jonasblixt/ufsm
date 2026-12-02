@@ -44,6 +44,7 @@ import {
   type CommonOptions,
   type Lines,
   type Prepared,
+  timerDurationComment,
 } from "./common";
 
 export interface RustOptions extends CommonOptions {
@@ -826,7 +827,7 @@ function rsEnums(ctx: RsContext, w: Lines): void {
     for (const t of ir.timers) {
       line(
         1,
-        `/// Timer \`${t.name}\`: ${t.periodic ? "every" : "after"} ${t.ms} ms, then \`Event::${rustName(ir.events[t.event]!.name)}\`.`,
+        `/// Timer \`${t.name}\`: ${timerDurationComment(t)}, then \`Event::${rustName(ir.events[t.event]!.name)}\`.`,
       );
       line(1, `${rustName(t.name)},`);
     }
@@ -915,6 +916,8 @@ function rsHandler(ctx: RsContext, w: Lines): void {
         1,
         "/// expiry, process `timer.event()`. Called inside `reset()` and `process()`: must not block or call the machine.",
       );
+      if (ctx.hasAppTimers)
+        line(1, "/// `ms` is 0 for a timer whose time the application sets: look its duration up by `timer`.");
       line(1, "fn timer_start(&mut self, timer: Timer, ms: u32, periodic: bool);");
       line(1, "/// Stop `timer`; does nothing if it is not running. No expiry of the earlier start should follow.");
       line(1, "fn timer_stop(&mut self, timer: Timer);");

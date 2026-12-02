@@ -4,12 +4,15 @@
 /**
  * The editor model's region Pointer with the select tool: click and Shift-click selection, the rubber band, panning
  * (right button), wheel zoom, double-click (enter a state, reset a handle, edit a note or a frame's caption, fit) and
- * dragging what the press went down on (a vertex, a note, frame or arrow, a handle, a label).
+ * dragging what the press went down on (a vertex, a note, frame or arrow, a handle, a label). A transition's end
+ * handle slides along its vertex, or dropped on another vertex moves the transition's source or target there.
  */
 import type { State, UfsmDocument } from "@ufsm/core";
 import {
-  moveRegionSplit,
+  cannotReconnect,
+  moveDivider,
   moveSelection,
+  reconnectTransition,
   removeBendPoint,
   resizeAnnotation,
   setArrowEnd,
@@ -33,7 +36,7 @@ import {
   edgeGeometry,
   noteDisplayText,
   noteHeightFor,
-  regionBoxes,
+  regionDividers,
   routeInfo,
   vertexBox,
   type MeasureText,
@@ -42,7 +45,16 @@ import type { App } from "../app";
 import type { EditorFsmHandler } from "../fsm/editor-fsm";
 import type { InputState } from "../fsm/input";
 import { gripAt, type Grip } from "../handles";
-import { arrowTargetAt, boxSelect, hiddenMarkerAt, hitAnnotation, hitTest, hitTransition } from "../hit";
+import {
+  RECONNECT_KEEP_PX,
+  arrowTargetAt,
+  boxSelect,
+  hiddenMarkerAt,
+  hitAnnotation,
+  hitTest,
+  hitTransition,
+  reconnectTargetAt,
+} from "../hit";
 import { TITLE_FIELD_LABELS } from "../panel";
 import { lassoMode, type Drag } from "./state";
 
@@ -83,8 +95,11 @@ function applyDrag(d: UfsmDocument, drag: Drag, x: number, y: number, measure: M
       break;
     }
     case "split": {
-      const band = regionBoxes(base, base.vertices.get(grip.id)!.vertex as State)[grip.k]!.box;
-      moveRegionSplit(d, grip.id, grip.k, band.y + band.h + dy);
+      const dividers = regionDividers(base, base.vertices.get(grip.id)!.vertex as State);
+      for (const g of [grip, grip.also]) {
+        const div = g && dividers.find((x) => x.k === g.k && x.path.join() === g.path.join());
+        if (div) moveDivider(d, grip.id, div.path, div.k, div.at + (div.axis === "y" ? dy : dx));
+      }
       break;
     }
     case "actions": {
@@ -93,7 +108,9 @@ function applyDrag(d: UfsmDocument, drag: Drag, x: number, y: number, measure: M
       break;
     }
     case "end":
-      setEdgeEnd(d, grip.id, grip.end, { x, y });
+      // over another vertex the end moves to it (a refused one leaves the document as it was); else it slides
+      if (!drag.reconnect) setEdgeEnd(d, grip.id, grip.end, { x, y });
+      else if (!drag.reconnect.why) reconnectTransition(d, grip.id, grip.end, drag.reconnect.target, { x, y });
       break;
     case "jog": {
       const j = routeInfo(base, grip.id)?.jog;
@@ -141,6 +158,20 @@ export function pointerActions(app: App, input: InputState) {
     const v = hitTest(d.index, d.sheet, x, y, slop()).vertex;
     return hitAnnotation(d.index, d.sheet, x, y, slop(), "frames", canvas.measure, v) ?? v?.id;
   };
+  /**
+   * The region a click on state `id` selects instead: the one under the pointer when the state is what is selected
+   * already, or one of its regions is (the second click goes one level in).
+   */
+  const regionIn = (id: string): string | undefined => {
+    const d = app.ws.active;
+    const v = d?.index.vertices.get(id)?.vertex;
+    if (!d || v?.kind !== "state" || d.selection.size !== 1) return undefined;
+    const sel = d.selection.values().next().value!;
+    if (sel !== id && !v.regions?.some((r) => r.id === sel)) return undefined;
+    const [x, y] = canvas.screenToWorld(input.x, input.y);
+    const hit = hitTest(d.index, d.sheet, x, y, slop());
+    return hit.vertex?.id === id ? hit.region?.id : undefined;
+  };
   /** A click on a handle keeps the selection (the handle belongs to it). */
   const onHandle = (): boolean =>
     s.pressGrip !== undefined && s.pressGrip.kind !== "move" && s.pressGrip.kind !== "label";
@@ -153,6 +184,13 @@ export function pointerActions(app: App, input: InputState) {
     if (g.kind === "move" || g.kind === "resize") {
       const b = annotationBox(d.index, g.id) ?? vertexBox(d.index, g.id);
       return g.kind === "move" ? `x ${b.x} · y ${b.y}` : `${b.w} × ${b.h}`;
+    }
+    if (g.kind === "end" && drag.reconnect) {
+      const { target, why } = drag.reconnect;
+      if (why) return `${why} · Esc cancels`;
+      const v = drag.base.vertices.get(target)?.vertex;
+      const name = v?.kind === "state" ? v.name : v?.kind;
+      return `Release to move the transition's ${g.end === "from" ? "source" : "target"} to ${name} · Esc cancels`;
     }
     return "Esc cancels";
   };
@@ -195,7 +233,7 @@ export function pointerActions(app: App, input: InputState) {
       }
       if (onHandle()) return;
       const id = pickAt(input.x, input.y);
-      app.ws.select(id ? [id] : []);
+      app.ws.select(id ? [regionIn(id) ?? id] : []);
     },
     toggleAtPointer: () => {
       const d = app.ws.active;
@@ -276,6 +314,12 @@ export function pointerActions(app: App, input: InputState) {
       const drag = s.drag;
       if (!d || !drag) return;
       const [x, y] = canvas.screenToWorld(input.x, input.y);
+      if (drag.grip.kind === "end") {
+        const { id, end } = drag.grip;
+        const keep = RECONNECT_KEEP_PX / canvas.view.scale;
+        const target = reconnectTargetAt(drag.base, drag.sheet, id, end, x, y, slop(), keep);
+        drag.reconnect = target ? { target, why: cannotReconnect(drag.base, id, end, target) } : undefined;
+      }
       d.preview((draft) => applyDrag(draft, drag, x, y, canvas.measure, slop()));
       app.ws.changed("document");
       app.shell.setStatus(dragStatus(drag));

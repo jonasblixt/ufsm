@@ -7,6 +7,7 @@
  */
 import type { Expr, IrModule, Stmt, SwitchOn } from "./ir";
 import { hex32 } from "./ids";
+import { timerMsText } from "../format/model";
 
 export function printIr(ir: IrModule): string {
   const name = new Map<string, string>();
@@ -118,7 +119,7 @@ export function printIr(ir: IrModule): string {
           break;
         case "timerStart": {
           const t = ir.timers[s.timer]!;
-          line(d, `timer_start ${t.name} ${t.periodic ? "every " : ""}${t.ms} ms`);
+          line(d, `timer_start ${t.name} ${t.periodic ? "every " : ""}${timerMsText(t.ms)}`);
           break;
         }
         case "timerStop":
@@ -145,7 +146,10 @@ export function printIr(ir: IrModule): string {
     line(0, `//   r${r} ${n}: ${slots}${h ? `  (${h.kind} history)` : ""}`);
   });
   ir.timers.forEach((t, i) =>
-    line(0, `//   timer ${i} ${t.name}: ${t.periodic ? "every" : "after"} ${t.ms} ms -> ${ir.events[t.event]!.name}`),
+    line(
+      0,
+      `//   timer ${i} ${t.name}: ${t.periodic ? "every" : "after"} ${timerMsText(t.ms)} -> ${ir.events[t.event]!.name}`,
+    ),
   );
   line(0, "");
   line(0, "start {");

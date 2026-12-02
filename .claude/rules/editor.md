@@ -30,7 +30,8 @@ apps/editor/            @ufsm/editor: Vite + TypeScript frontend, laid out after
                         tabs, Generate: into the selected target's output folder, out-path.ts turns a picked folder into
                         the stored relative form); search-items.ts (what the search finds, search.ts ranks); automation.ts
                         (`window.ufsm`); export-svg.ts (File › Export SVG: one sheet, with or without the frame, in the
-                        theme's light colors) over svg.ts (a Canvas 2D context that writes SVG, so render.ts draws the
+                        theme's light colors) and print.ts (File › Print: every sheet as a page in `#print-root`, which
+                        is all print media shows; the shell's `print_window` opens the dialog) over svg.ts (a Canvas 2D context that writes SVG, so render.ts draws the
                         export too; no DOM); agent-controller.ts (AI agents: Settings › Agents starts the shell's
                         control channel, agents.rs; tool calls from `ufsm mcp` run on the active machine with core's
                         callTool, one undo step per batch; screenshots rasterize the SVG export); update-controller.ts (the title bar's update button, Restart to Update asks about
@@ -42,7 +43,7 @@ apps/editor/            @ufsm/editor: Vite + TypeScript frontend, laid out after
   src/panel/            index.tsx (tab strip), types.ts, fields.tsx (inputs, pickers, lists), properties.tsx, project.tsx,
                         problems.tsx; simpanel.tsx, codepanel.tsx, settingspanel.tsx, widgets.tsx are the other tabs and
                         shared Section/Field
-  src/fsm/              editor.ufsm (the editor's interaction model: regions Keys {Tools, Zoom, Jump, Add, Edit}, Pointer,
+  src/fsm/              editor.ufsm (the editor's interaction model: regions Keys {Tools, Zoom, Jump, Add, Edit, Split}, Pointer,
                         Tool), editor-fsm.ts and KEYMAP.md (both generated and committed: `npm run gen:editor-fsm`; keymap.ts
                         writes the table of every key, a test keeps it fresh), input.ts (DOM events -> machine events)
   src/history.ts        undo/redo: Immer patches; interactive edits preview from their start, commit one step
@@ -90,7 +91,7 @@ apps/editor/            @ufsm/editor: Vite + TypeScript frontend, laid out after
 
 The editor exposes `window.ufsm` for automation: `load(text, name)`, `newModel()`,
 `worldToScreen(x, y)`, `selectedName()`, `selectedIds()`, `select(ids)`, `serialize()`,
-`box(id)`, `annotation(id)` (a note's or frame's box, an arrow's ends), `textEditing()`, `route(id)`, `actionBlock(id)` (a state's action block layout from core, plus `hiddenMarkerScreen`, the screen centre of its hidden-lines marker), `problems()` (the design rule check's findings), `exportSvg(frame?)` (the sheet shown as File › Export SVG writes it), `agentCall(name, args)` (an MCP tool on the
+`box(id)`, `annotation(id)` (a note's or frame's box, an arrow's ends), `textEditing()`, `route(id)`, `actionBlock(id)` (a state's action block layout from core, plus `hiddenMarkerScreen`, the screen centre of its hidden-lines marker), `problems()` (the design rule check's findings), `exportSvg(frame?)` (the sheet shown as File › Export SVG writes it), `printJob()` (File › Print's pages: size in pt, one SVG per sheet), `agentCall(name, args)` (an MCP tool on the
 editor's agent host, as `ufsm mcp` calls it through the shell), `handles()` (with screen positions), `undo()`, `redo()`,
 `canUndo()`, `canRedo()`, `isDirty()`, `tabs()`, `activateTab(i)`, `closeTab(i, force)`, `view()`,
 `tool()`, `pickTool(id)`, `status()`, `panelTab()`, `openSearch(text)`, `search(text)` (the rows the search lists: label, kind, detail, machine, checked), `theme()` (id, inputs, appearance), `zoom()` (UI zoom %), `settings()` (settings.json text), `updates()` (the updater's
@@ -109,7 +110,8 @@ Catppuccin's flavor, following the OS, kept across a reload; UI zoom with the ca
 setting, the browser build's message, the title bar's update button's place), then the search
 (Ctrl+P/Ctrl+Shift+P/F1, other machines, focus order, commands, settings (no preview while highlighted), Project settings, prefixes),
 the sheet frame and title block (frame, zones, off-page marker, fields, double-click, fit findings with sheet and zone), the mouse's back button (sent through CDP, so the webview's history navigation is covered), no webview context menu outside text fields, File › Export SVG (well-formed, paper size, frame on and off, text
-advances equal to the canvas's, rasterized, the menu option and the setting, the download);
+advances equal to the canvas's, rasterized, the menu option and the setting, the download) and File › Print (the job, the
+pages mounted and loaded, only they show in print media, taken out after);
 with a second argument
 it writes screenshots there); it needs esbuild and
 playwright (`UFSM_NODE_TOOLS=/opt/npm-tools` in the cloud workspace). Run it after

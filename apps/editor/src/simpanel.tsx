@@ -8,7 +8,7 @@
  */
 import { Component, type ComponentChildren } from "preact";
 import { useState } from "preact/hooks";
-import { timerDurationLabel, vertexName, type DocIndex, type Id } from "@ufsm/core";
+import { timerDurationLabel, timerMsText, vertexName, type DocIndex, type Id } from "@ufsm/core";
 import { type LogLine, type LogStep, type SimOptions, type Simulation } from "./sim";
 import { Field, Section } from "./widgets";
 
@@ -122,7 +122,7 @@ function Line({ index, line, ops }: { index: DocIndex; line: LogLine; ops: SimOp
         <div class="sline timer">
           <span class="sk">{line.start ? "start" : "stop"}</span>
           <code>{line.name}</code>
-          {line.start && <span class="dim"> {`${line.periodic ? "every " : ""}${line.ms} ms`}</span>}
+          {line.start && <span class="dim"> {`${line.periodic ? "every " : ""}${timerMsText(line.ms)}`}</span>}
         </div>
       );
     case "terminate":

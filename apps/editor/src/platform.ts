@@ -171,6 +171,15 @@ export async function writeGenerated(
   return invoke<GeneratedWrite>("write_generated", { model: modelPath, out, files, allowOutside });
 }
 
+/**
+ * Open the system's print dialog on the window (File › Print has put its pages there). Through the shell in the
+ * desktop app: WKWebView has no `window.print()`.
+ */
+export async function printWindow(): Promise<void> {
+  if (inTauri) await invoke("print_window");
+  else window.print();
+}
+
 /** Ask the user to confirm an action. Resolves true when they agree. */
 export async function confirmAction(message: string, okLabel: string): Promise<boolean> {
   if (inTauri) return ask(message, { title: "uFSM", kind: "warning", okLabel, cancelLabel: "Cancel" });
