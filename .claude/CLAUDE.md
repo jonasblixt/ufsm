@@ -28,6 +28,9 @@ Read these only when needed:
   the requirements on generated code and their tests. They load automatically when files under `apps/editor/` or the
   backends/IR/tests are read; read them yourself before running editor or backend checks without having opened such a
   file.
+- `.claude/rules/agents.md`: when and how to update the MCP skill (`skills/ufsm-modeling/`), and how to check it on the
+  headless host. It loads with the agent layer, the MCP server and the skill; read it yourself when a change elsewhere
+  (format, semantics, design rules, layout) is something an agent would use.
 
 The plan (old-generator bugs, strategy, task list, known issues) is imported below.
 
@@ -54,7 +57,8 @@ packages/cli/           @ufsm/cli: `ufsm` command (info, check, list, migrate, f
 apps/editor/            @ufsm/editor: Vite + TypeScript frontend after VS Code (file map in .claude/rules/editor.md)
 apps/editor/src-tauri/  Rust shell: window, dialog and fs plugins (fs reaches only dialog-picked paths), settings.json, icons,
                         updater plugin behind the update_* commands (docs/releasing.md)
-skills/                 Agent Skills served by `ufsm mcp` (ufsm-modeling: workflow + diagram style guide)
+skills/                 Agent Skills served by `ufsm mcp` (ufsm-modeling: workflow + diagram style guide); kept current
+                        with every change an agent would use (.claude/rules/agents.md)
 docs/                   architecture, glossary, contributing; format-v1, semantics (normative); backend-{c,cpp,csharp,python,ts,rust,go};
                         releasing (tags, draft releases, the signed updates)
 examples/, tests/models/  models in v1 format (tests/models has canvas.ufsm, the old editor's own logic)
@@ -134,6 +138,10 @@ The full list is in docs/architecture.md and docs/contributing.md; these are the
   `.claude/rework-log.md`, add new decisions to `.claude/rework-decisions.md`,
   and record newly found bugs or caveats in `.claude/rework-tauri-ts.md`
   (sections 2 and 8).
+- Keep the MCP skill current (Jonas, 2026-12-02): a change an agent drawing a machine would use or notice (an agent
+  command or tool, a modelling feature, a design or readability rule, what the layout does) updates
+  `skills/ufsm-modeling/` in the same change, checked on the headless host; `.claude/rules/agents.md` has the list
+  and the recipe. Say in the summary what changed in the skill, or that nothing needed to.
 - Ask before committing or pushing; Jonas commits himself unless he asks.
 - Commit messages: short but clear. A subject line under ~60 characters saying what changed, with an area prefix as in
   the history (`editor: …`, `core: …`, `ci: …`, `gen/c: …`). Add a body only when the reason isn't obvious, and keep it

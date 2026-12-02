@@ -36,8 +36,12 @@ new state is 160×80 and grows for a long name or for its entry and exit lines. 
    sheet of their own. Do this before the layout, and also when everything would fit on one sheet: a region that
    holds most of the machine's lines reads better on a sheet of its own, and the regions left behind get room to
    spread.
-8. **Orthogonal regions are stacked top to bottom.** Each has its own initial state and a name saying what it does
-   (`Motor`, `Display`).
+8. **Orthogonal regions are stacked top to bottom, or stand side by side.** Each has its own initial state and a name
+   saying what it does (`Motor`, `Display`). Stack regions whose flow runs left to right as a long row: each gets
+   the state's whole width. Put small regions (two or three states) and regions that flow top to bottom side by
+   side (`region.add` with `"side": "right"`), so the state does not grow taller than the sheet; a mix works too,
+   two small regions sharing a row above a long one (`"beside"`). Decide it when you add the regions: the layout
+   keeps the arrangement it finds.
 9. **Use an internal transition, not a self-transition,** for a reaction that should not exit and re-enter the state
    (counting, logging, restarting a timer).
 
@@ -112,7 +116,9 @@ Its reply says, per sheet, how big the drawing is against the paper's drawing ar
 still does not fit, the reply names what would: put the widest composite on its own sheet
 (`region.set {"region": "Established", "own_sheet": true}`) or take a bigger paper (`machine.set {"paper": "A3"}`),
 then run `layout.region {}` again. The layout never changes the paper or the sheets itself, so decide the sheets first
-(rule 7): a dense region on its own sheet before the layout, even when the reply says the sheet fits.
+(rule 7): a dense region on its own sheet before the layout, even when the reply says the sheet fits. Nor does it
+change how a state's regions are arranged (rule 8): a state too tall for the sheet because its regions are stacked
+needs them side by side from the start, or one of them on its own sheet.
 
 After the layout, fix what remains by hand. The layout pins some line ends (lanes, straight parallel lines); after
 moving a state, `vertex.move`'s reply names the lines that kept pinned ends: `transition.layout {"transition": "t4",
@@ -137,10 +143,11 @@ counts under `sheets:`: straight lines should go up, jogs, bends and crossings d
 1. **Sheets first.** The dense regions are on sheets of their own before the layout (rule 7). If a sheet still looks
    crowded after it, put the region with the most lines on its own sheet and run `layout.region {}` again: the rest
    follows from the room that gives.
-2. **Spare height to orthogonal regions.** The layout packs bands at their minimum height. When the sheet has room,
+2. **Spare room to orthogonal regions.** The layout packs bands at their minimum height. When the sheet has room,
    share it out among the bands, roughly by how many states and lines each holds:
    `region.set {"region": "Controller/Display", "height": 350}` (the state grows, the bands below move with their
-   contents; `inspect_machine` shows each band as `band [x,y wxh]`). Then spread the band's states into the room.
+   contents; `inspect_machine` shows each band as `band [x,y wxh]`). Regions side by side take `"width"` the same
+   way. Then spread the band's states into the room.
 3. **A hub as tall as its lines.** A state that many lines meet (an idle state, "nothing pending") needs about 40 units
    of side per line with its label, often two or three times its height: `vertex.resize {"vertex": "Idle", "h": 480}`.
    Then give each line a height of its own on that side, level with its other end, so it runs straight: move the other
