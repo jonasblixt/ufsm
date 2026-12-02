@@ -152,12 +152,11 @@
       { "id": "act91", "name": "toolArrow" },
       { "id": "act92", "name": "toolFrame" },
       { "id": "act93", "name": "hintSplit" },
-      { "id": "act94", "name": "hintSplitV" },
-      { "id": "act95", "name": "hintSplitH" },
-      { "id": "act96", "name": "splitRegionLeft" },
-      { "id": "act97", "name": "splitRegionRight" },
-      { "id": "act98", "name": "splitRegionUp" },
-      { "id": "act99", "name": "splitRegionDown" }
+      { "id": "act94", "name": "hintSplitRegion" },
+      { "id": "act95", "name": "splitRegionUp" },
+      { "id": "act96", "name": "splitRegionDown" },
+      { "id": "act97", "name": "splitRegionLeft" },
+      { "id": "act98", "name": "splitRegionRight" }
     ],
     "guards": [
       { "id": "grd1", "name": "ctrl" },
@@ -528,40 +527,32 @@
                       "id": "r5",
                       "states": [
                         { "id": "s24", "kind": "initial" },
-                        { "id": "s25", "kind": "state", "name": "Direction" },
+                        { "id": "s25", "kind": "state", "name": "What" },
                         {
                           "id": "s26",
                           "kind": "state",
-                          "name": "Vertical",
+                          "name": "Region",
                           "entry": [{ "call": "act94" }],
                           "internal": [
                             {
+                              "id": "t127",
+                              "on": "ev46",
+                              "do": [{ "call": "act95" }, { "emit": "sig4" }]
+                            },
+                            {
                               "id": "t128",
-                              "on": "ev38",
+                              "on": "ev47",
                               "do": [{ "call": "act96" }, { "emit": "sig4" }]
                             },
                             {
                               "id": "t129",
-                              "on": "ev12",
+                              "on": "ev38",
                               "do": [{ "call": "act97" }, { "emit": "sig4" }]
-                            }
-                          ]
-                        },
-                        {
-                          "id": "s27",
-                          "kind": "state",
-                          "name": "Horizontal",
-                          "entry": [{ "call": "act95" }],
-                          "internal": [
-                            {
-                              "id": "t130",
-                              "on": "ev46",
-                              "do": [{ "call": "act98" }, { "emit": "sig4" }]
                             },
                             {
-                              "id": "t131",
-                              "on": "ev47",
-                              "do": [{ "call": "act99" }, { "emit": "sig4" }]
+                              "id": "t130",
+                              "on": "ev12",
+                              "do": [{ "call": "act98" }, { "emit": "sig4" }]
                             }
                           ]
                         }
@@ -854,17 +845,16 @@
       { "id": "t106", "from": "s22", "to": "s4", "on": "sig4" },
       { "id": "t107", "from": "s22", "to": "s4", "on": "ev8" },
       { "id": "t125", "from": "s24", "to": "s25" },
-      { "id": "t126", "from": "s25", "to": "s26", "on": "ev29" },
-      { "id": "t127", "from": "s25", "to": "s27", "on": "ev25" },
+      { "id": "t126", "from": "s25", "to": "s26", "on": "ev12" },
       {
-        "id": "t132",
+        "id": "t131",
         "from": "s4",
         "to": "s23",
         "on": "ev2",
         "guard": [{ "call": "grd1", "not": true }, { "in": "s8" }]
       },
-      { "id": "t133", "from": "s23", "to": "s4", "on": "sig4" },
-      { "id": "t134", "from": "s23", "to": "s4", "on": "ev8" }
+      { "id": "t132", "from": "s23", "to": "s4", "on": "sig4" },
+      { "id": "t133", "from": "s23", "to": "s4", "on": "ev8" }
     ]
   },
   "diagram": {
@@ -878,11 +868,10 @@
       "s6": { "x": 1800, "y": 1030, "w": 170, "h": 130 },
       "s19": { "x": 2270, "y": 1030, "w": 420, "h": 480 },
       "s22": { "x": 2772, "y": 1030, "w": 400, "h": 170 },
-      "s23": { "x": 3270, "y": 1070, "w": 790, "h": 450 },
+      "s23": { "x": 3270, "y": 1070, "w": 790, "h": 310 },
       "s24": { "x": 40, "y": 150, "w": 20, "h": 20 },
       "s25": { "x": 160, "y": 120, "w": 160, "h": 80 },
-      "s26": { "x": 420, "y": 120, "w": 330, "h": 110 },
-      "s27": { "x": 420, "y": 300, "w": 330, "h": 110 },
+      "s26": { "x": 420, "y": 120, "w": 330, "h": 150 },
       "s7": { "x": 40, "y": 115, "w": 20, "h": 20 },
       "s8": { "x": 110, "y": 110, "w": 420, "h": 230 },
       "s9": { "x": 674, "y": 110, "w": 170, "h": 70 },
@@ -1185,22 +1174,21 @@
       },
       "t125": { "route": "s" },
       "t126": { "route": "s" },
-      "t127": { "route": "s", "label": { "x": 0, "y": 74, "w": 120 } },
-      "t132": {
+      "t131": {
         "route": "s",
         "from": { "side": "top", "offset": 404 },
         "to": { "side": "top", "offset": 80 },
         "jog": { "y": 860 },
         "label": { "x": 1914, "y": -52, "w": 2348 }
       },
-      "t133": {
+      "t132": {
         "route": "s",
         "from": { "side": "bottom", "offset": 60 },
         "to": { "side": "bottom", "offset": 180 },
         "jog": { "y": 1950 },
         "label": { "x": 38, "y": -56, "w": 2552 }
       },
-      "t134": {
+      "t133": {
         "route": "s",
         "from": { "side": "bottom", "offset": 80 },
         "to": { "side": "bottom", "offset": 196 },

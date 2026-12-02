@@ -60,9 +60,8 @@ const COMMAND_ACTIONS = [
 const HINTS = {
   zoom: "z: f fit sheet · n 100% · Esc cancel",
   jump: "j: a up one level · r root · Esc cancel",
-  split: "s: v split region left or right · h split region up or down · Esc cancel",
-  splitV: "s v: l new region on the left · r on the right · Esc cancel",
-  splitH: "s h: u new region above · d below · Esc cancel",
+  split: "s: r split region · Esc cancel",
+  splitRegion: "s r: split the region, the new one going u up · d down · l left · r right · Esc cancel",
   edit: "e: n name · t trigger · r turn fork/join · O region on its own sheet · Esc cancel",
   add: "a: s state · t S transition · l straight transition · r region · i initial · f final · h history · H deep history · F fork · j join · T terminate · v bend point · e entry · x exit · g guard · a action · Esc cancel",
 };
@@ -79,8 +78,7 @@ export function keyActions(app: App, input: InputState) {
     hintZoom: hint(HINTS.zoom),
     hintJump: hint(HINTS.jump),
     hintSplit: hint(HINTS.split),
-    hintSplitV: hint(HINTS.splitV),
-    hintSplitH: hint(HINTS.splitH),
+    hintSplitRegion: hint(HINTS.splitRegion),
     hintAdd: hint(HINTS.add),
     hintEdit: hint(HINTS.edit),
     hintClear: () => app.ws.changed("chrome"),

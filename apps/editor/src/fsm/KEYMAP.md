@@ -80,12 +80,11 @@ an action with the name of a command runs that command (`commands.ts`), the othe
 | Edit | O | `stateOrRegion()` | `toggleOffPage()` `^sDone` | (stays) |
 | Split | signal sDone |  |  | Tools |
 | Split | Esc |  |  | Tools |
-| Direction | v |  |  | Vertical |
-| Direction | h |  |  | Horizontal |
-| Vertical | l |  | `splitRegionLeft()` `^sDone` | (stays) |
-| Vertical | r |  | `splitRegionRight()` `^sDone` | (stays) |
-| Horizontal | u |  | `splitRegionUp()` `^sDone` | (stays) |
-| Horizontal | d |  | `splitRegionDown()` `^sDone` | (stays) |
+| What | r |  |  | Region |
+| Region | u |  | `splitRegionUp()` `^sDone` | (stays) |
+| Region | d |  | `splitRegionDown()` `^sDone` | (stays) |
+| Region | l |  | `splitRegionLeft()` `^sDone` | (stays) |
+| Region | r |  | `splitRegionRight()` `^sDone` | (stays) |
 
 ## Pointer
 

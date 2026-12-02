@@ -395,8 +395,8 @@ function RegionProps({ index, r, owner, ops }: { index: DocIndex; r: Region; own
       </Section>
       <Section title="Split">
         <div class="none">
-          The new region takes half of this one: Add › Split Region Left, Right, Up or Down (s v l, s v r, s h u, s h
-          d).
+          The new region takes half of this one: Add › Split Region Left, Right, Up or Down (s r u, s r d, s r l, s r
+          r).
         </div>
         <button
           type="button"

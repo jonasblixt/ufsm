@@ -246,10 +246,10 @@ export function createCommands(app: App): Commands {
     })),
     ...(
       [
-        ["splitRegionLeft", "Split Region Left", "S V L", "left"],
-        ["splitRegionRight", "Split Region Right", "S V R", "right"],
-        ["splitRegionUp", "Split Region Up", "S H U", "above"],
-        ["splitRegionDown", "Split Region Down", "S H D", "below"],
+        ["splitRegionLeft", "Split Region Left", "S R L", "left"],
+        ["splitRegionRight", "Split Region Right", "S R R", "right"],
+        ["splitRegionUp", "Split Region Up", "S R U", "above"],
+        ["splitRegionDown", "Split Region Down", "S R D", "below"],
       ] as const
     ).map(([id, label, keys, side]): Command => ({
       id,

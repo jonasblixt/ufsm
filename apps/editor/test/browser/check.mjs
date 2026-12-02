@@ -1066,24 +1066,24 @@ await page.click(".panel-body .remove");
 check("the × next to a region deletes it", (await regionsOf("s5")) === 1);
 // splitting: s, the direction, the side; the new region is selected, Esc goes back to its state
 await page.keyboard.press("s");
-check("s starts the split mode", /split region left or right/.test(await U("status")), await U("status"));
-await page.keyboard.press("v");
+check("s starts the split mode", /r split region/.test(await U("status")), await U("status"));
+await page.keyboard.press("r");
 await page.keyboard.press("r");
 {
   const s5v = verticesOf(await J()).find((v) => v.id === "s5");
   const sel = await U("selectedIds");
   check(
-    "s v r splits the selected state's only region; the new region comes after it and is selected",
+    "s r r splits the selected state's only region; the new region comes after it and is selected",
     s5v.regions.length === 2 && sel.length === 1 && sel[0] === s5v.regions[1].id,
     JSON.stringify([s5v.regions, sel]),
   );
   check("the Properties tab shows the region", (await $text(".pheader .kind")) === "Region");
   await page.keyboard.press("s");
-  await page.keyboard.press("h");
+  await page.keyboard.press("r");
   await page.keyboard.press("u");
   const after = verticesOf(await J()).find((v) => v.id === "s5");
   check(
-    "s h u splits the selected region upwards: the new one comes before it",
+    "s r u splits the selected region upwards: the new one comes before it",
     after.regions.length === 3 && after.regions[2].id === s5v.regions[1].id,
     JSON.stringify(after.regions),
   );

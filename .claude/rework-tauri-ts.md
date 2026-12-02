@@ -365,7 +365,7 @@ tested behaviour (unit tests, traces of the editor model, headless browser check
 - [x] M-SPLIT second round (Jonas 2026-12-02, decisions log): a state's region can be selected (second click inside
       the selected state; outline, Esc back to the state, Delete, Properties, `e O`, status line); Add › Region Below /
       Above / to the Left / to the Right act on the state, Split Region Left / Right / Up / Down on the selected region
-      (`s v l`, `s v r`, `s h u`, `s h d`; state Split in editor.ufsm, plain `s` no longer saves); core sides
+      (`s r u`, `s r d`, `s r l`, `s r r`; state Split in editor.ufsm, plain `s` no longer saves); core sides
       `above` and `left`, a split halves the region (2026-12-02)
 - [ ] M-SPLIT follow-ups: Jonas to try it in `npm run dev` and then decide whether "the tree read top-down, left to
       right is document order" becomes a checked rule (it holds by construction today); the browser check was not run
