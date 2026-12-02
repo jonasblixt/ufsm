@@ -35,6 +35,11 @@ export interface Drag {
   ids: string[];
   /** The sheet shown when the drag began (an arrow end attaches to what is under the pointer there). */
   sheet: Region;
+  /**
+   * A transition end dragged over another vertex (hit.ts reconnectTargetAt): the vertex it would move to, and why it
+   * cannot (the release then changes nothing).
+   */
+  reconnect?: { target: string; why: string | undefined };
 }
 
 export interface CanvasState {

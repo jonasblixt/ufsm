@@ -128,7 +128,7 @@ a released binary has nothing to compare and says nothing. The code is in `packa
 
 `state.add`, `pseudo.add`, `transition.add`, `region.add` (a row or column along a side of the state, or with `beside` a split of one of its
 regions), `internal.add`, `timer.add`, `note.add`, `state.set`,
-`transition.set`, `transition.layout`, `region.set` (also a band's height and width), `state.fit`, `vertex.move` (also notes and
+`transition.set` (also `from`/`to`: move the source or target to another vertex), `transition.layout`, `region.set` (also a band's height and width), `state.fit`, `vertex.move` (also notes and
 frames), `vertex.resize`, `delete`,
 `decl.add`, `decl.rename`, `decl.delete`, `machine.set`, `options.set` (signal queue, livelock bound, debug info, trace
 hooks), `target.set` (the code generator, its output folder and settings), `layout.region` (automatic layout of a

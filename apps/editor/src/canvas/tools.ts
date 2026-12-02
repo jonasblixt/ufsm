@@ -45,7 +45,7 @@ import type { EditorFsmHandler } from "../fsm/editor-fsm";
 import type { InputState } from "../fsm/input";
 import { arrowTargetAt, hitTest } from "../hit";
 import type { ToolId } from "../palette";
-import { drawArrowPreview, drawGhost, drawLink, drawLinkRoute } from "../preview";
+import { drawArrowPreview, drawGhost, drawLink, drawLinkRoute, drawTarget } from "../preview";
 import type { DocSession } from "../session";
 import { isLinkTool, isNoteTool, isVertexTool } from "./state";
 
@@ -134,9 +134,11 @@ function sRouteTowards(index: DocIndex, source: string, start: EdgeEnd, p: Point
 /** Tool overlay: the ghost of what a click places, or the transition being drawn. */
 export function drawOverlay(app: App, c: CanvasRenderingContext2D, scale: number): void {
   const d = app.ws.active;
-  const { link, ghost, tool, arrow } = app.tools;
+  const { link, ghost, tool, arrow, drag } = app.tools;
   if (!d) return;
-  if (arrow) {
+  if (drag?.reconnect && drag.base.vertices.has(drag.reconnect.target)) {
+    drawTarget(c, vertexBox(drag.base, drag.reconnect.target), drag.reconnect.why === undefined, scale);
+  } else if (arrow) {
     const target = arrowTarget(app, arrow.to);
     drawArrowPreview(c, arrow.from, arrow.to, target === undefined ? undefined : attachBox(d.index, target), scale);
   } else if (link && d.index.vertices.has(link.source)) {

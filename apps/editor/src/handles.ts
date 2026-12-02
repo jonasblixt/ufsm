@@ -7,7 +7,8 @@
  * grabs, with no handle drawn) and by its corners (both ways at once). Besides those, a transition label can be
  * dragged, and a vertex moves the selection (a composite state only by its header and action block unless it is
  * selected, so a rubber band can still start inside it). Notes and frames resize like a state, arrows show their two
- * ends; a note or arrow anywhere, and a frame by its outline or caption, move the selection. The edits themselves are
+ * ends; a note or arrow anywhere, and a frame by its outline or caption, move the selection. A transition end dragged onto another vertex moves
+ * there (hit.ts reconnectTargetAt decides between that and sliding along its own vertex). The edits themselves are
  * in @ufsm/core (edit/layout.ts, edit/annotations.ts).
  */
 import { type DocIndex, type Id, type Region } from "@ufsm/core";

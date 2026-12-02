@@ -25,12 +25,14 @@ import {
   addVertex,
   cannotAdd,
   cannotConnect,
+  cannotReconnect,
   copyFragment,
   deleteElements,
   draggedVertexBox,
   insertBendPoint,
   newVertexBox,
   pasteFragment,
+  reconnectTransition,
   regionAt,
   removeBendPoint,
   toFreeRoute,
@@ -455,6 +457,86 @@ describe("structure edits: adding", () => {
     }
     const bent = addTransition(doc, "s3", "s6", { route: "straight", via: [{ x: 172, y: 248 }] });
     assert.deepEqual(free(doc, bent)?.via, [[70, 150]], "bend points as before");
+    assert.deepEqual(broken(doc), []);
+    roundTrips(doc);
+  });
+});
+
+describe("structure edits: moving a transition's end to another vertex", () => {
+  it("refuses what cannotConnect refuses for the end that moves, and internal transitions", () => {
+    const index = indexV1(testDoc());
+    assert.match(cannotReconnect(index, "t3", "to", "s1")!, /initial state cannot be the target/);
+    assert.match(cannotReconnect(index, "t3", "from", "s1")!, /exactly one outgoing/);
+    // the initial state's own transition does not count against moving its target
+    assert.equal(cannotReconnect(index, "t1", "to", "s5"), undefined);
+    assert.equal(cannotReconnect(index, "t3", "to", "s5"), undefined, "where it is already");
+    assert.equal(cannotReconnect(index, "t3", "from", "s6"), undefined);
+    assert.match(cannotReconnect(index, "t7", "to", "s5")!, /internal transition/);
+    assert.match(cannotReconnect(index, "t99", "to", "s5")!, /unknown transition/);
+    assert.match(cannotReconnect(index, "t3", "to", "s99")!, /unknown vertex/);
+  });
+
+  it("keeps the transition (id, place, trigger, guard, actions) and a free route's bend points and label on the sheet", () => {
+    const doc = testDoc();
+    const was = clone(doc);
+    const bend = edgeGeometry(indexV1(doc), "t6")!.points[1]!;
+    assert.deepEqual(bend, { x: 250, y: 180 }, "t6's bend point, stored relative to r1");
+    // D -> C: both ends are now only in the root region together, so the coordinates are stored against its origin
+    reconnectTransition(doc, "t6", "to", "s5");
+    assert.deepEqual(
+      doc.machine.transitions.map((t) => t.id),
+      was.machine.transitions.map((t) => t.id),
+    );
+    assert.deepEqual(doc.machine.transitions[5], { ...was.machine.transitions[5]!, to: "s5" });
+    assert.deepEqual(free(doc, "t6"), {
+      from: { side: "right", offset: 30 },
+      to: { side: "left", offset: 70 },
+      via: [[250, 180]],
+    });
+    assert.deepEqual(edgeGeometry(indexV1(doc), "t6")!.points[1], bend);
+    // the other way, with a label: B -> D takes t2 from the root region into r1
+    const label = edgeGeometry(indexV1(doc), "t2")!.label!;
+    reconnectTransition(doc, "t2", "to", "s6", { x: 340, y: 215 });
+    assert.equal(doc.machine.transitions[1]!.to, "s6");
+    assert.deepEqual(doc.machine.transitions[1]!.do, [{ emit: "sig1" }]);
+    assert.deepEqual(free(doc, "t2"), {
+      from: { side: "bottom", offset: 50 },
+      to: { side: "bottom", offset: 40 },
+      via: [[70, 220]],
+      label: { x: 80, y: 160, w: 100 },
+    });
+    const g = edgeGeometry(indexV1(doc), "t2")!;
+    assert.deepEqual({ x: g.label!.x, y: g.label!.y }, { x: label.x, y: label.y });
+    assert.deepEqual(g.points[1], { x: 170, y: 320 });
+    assert.deepEqual(broken(doc), []);
+    roundTrips(doc);
+  });
+
+  it("an S route pins the end where it was dropped, or leaves it automatic, and forgets its jog", () => {
+    const doc = testDoc();
+    reconnectTransition(doc, "t3", "to", "s6", { x: 300, y: 181 });
+    assert.deepEqual(doc.diagram!.transitions["t3"], { route: "s", to: { side: "left", offset: 30 } });
+    reconnectTransition(doc, "t4", "from", "s4");
+    assert.deepEqual(doc.diagram!.transitions["t4"], { route: "s" }, "the jog belonged to A -> C");
+    assert.equal(doc.machine.transitions[3]!.from, "s4");
+    // onto the vertex it is on: only the drop point counts
+    reconnectTransition(doc, "t4", "from", "s4");
+    assert.deepEqual(doc.diagram!.transitions["t4"], { route: "s" });
+    reconnectTransition(doc, "t4", "from", "s4", { x: 400, y: 310 });
+    assert.deepEqual(doc.diagram!.transitions["t4"], { route: "s", from: { side: "right", offset: 20 } });
+    assert.ok(edgeGeometry(indexV1(doc), "t3") && edgeGeometry(indexV1(doc), "t4"));
+    assert.deepEqual(broken(doc), []);
+    roundTrips(doc);
+  });
+
+  it("a transition that becomes a self-transition is the automatic loop", () => {
+    const doc = testDoc();
+    reconnectTransition(doc, "t2", "to", "s3", { x: 130, y: 150 });
+    reconnectTransition(doc, "t3", "from", "s5");
+    assert.deepEqual(doc.diagram!.transitions["t2"], { route: "s" });
+    assert.deepEqual(doc.diagram!.transitions["t3"], { route: "s" });
+    const index = indexV1(doc);
+    assert.ok(edgeGeometry(index, "t2")!.points.length > 2 && edgeGeometry(index, "t3")!.points.length > 2);
     assert.deepEqual(broken(doc), []);
     roundTrips(doc);
   });

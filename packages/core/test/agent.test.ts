@@ -784,6 +784,37 @@ describe("agent placement and replies (review 2026-11-29)", () => {
     assert.match(free, /0: laid out t\d+: free route\n1: laid out t\d+: S route, automatic/);
   });
 
+  it("transition.set moves a transition's source or target and keeps the rest", async () => {
+    const host = new MemoryHost();
+    await host.open();
+    const index = indexV1(host.m!.doc);
+    const t2 = host.m!.doc.machine.transitions.find(
+      (x) => x.from === resolveVertex(index, "Off") && x.to === resolveVertex(index, "On"),
+    )!;
+    const was = structuredClone(t2);
+    const order = host.m!.doc.machine.transitions.map((x) => x.id);
+    const moved = t(
+      await callTool(host, "batch", {
+        commands: [{ command: "transition.set", params: { transition: t2.id, to: "On/High" } }],
+      }),
+    );
+    assert.match(moved, new RegExp(`changed ${t2.id}: Off -> On/High`));
+    const now = host.m!.doc.machine.transitions.find((x) => x.id === t2.id)!;
+    assert.deepEqual(now, { ...was, to: resolveVertex(indexV1(host.m!.doc), "On/High") });
+    assert.deepEqual(
+      host.m!.doc.machine.transitions.map((x) => x.id),
+      order,
+    );
+    const initial = [...index.vertices.values()].find((v) => v.vertex.kind === "initial")!.vertex.id;
+    const refused = t(
+      await callTool(host, "batch", {
+        commands: [{ command: "transition.set", params: { transition: t2.id, to: initial } }],
+      }),
+    );
+    assert.match(refused, /initial state cannot be the target/);
+    assert.equal(host.m!.doc.machine.transitions.find((x) => x.id === t2.id)!.to, now.to);
+  });
+
   it("transition.layout pins ends to sides and places the jog: a line drawn by hand", async () => {
     const host = new MemoryHost();
     host.newMachine("m");

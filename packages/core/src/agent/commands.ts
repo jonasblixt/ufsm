@@ -43,7 +43,9 @@ import {
   addVertex,
   cannotAdd,
   cannotConnect,
+  cannotReconnect,
   deleteElements,
+  reconnectTransition,
 } from "../edit/create";
 import {
   MIN_BAND,
@@ -487,10 +489,12 @@ const transitionAdd = command({
 const transitionSet = command({
   id: "transition.set",
   label: "Change transition",
-  doc: "Change a transition's (or an internal transition's) trigger, guard, actions or documentation. Fields left out stay; an empty list clears.",
+  doc: "Change a transition's (or an internal transition's) trigger, guard, actions or documentation, or move a transition's source or target to another vertex (from, to: it keeps its id, trigger, guard and actions; the moved end is placed automatically). Fields left out stay; an empty list clears.",
   params: Type.Object(
     {
       transition: Ref("transition id"),
+      from: opt(Ref("new source vertex")),
+      to: opt(Ref("new target vertex (not an initial state)")),
       on: opt(Type.String({ description: "trigger event or signal" })),
       auto: opt(Type.Boolean()),
       completion: opt(Type.Boolean()),
@@ -505,6 +509,21 @@ const transitionSet = command({
     const { doc } = ctx;
     const id = transitionId(ctx, p.transition);
     const internal = indexV1(doc).internals.has(id);
+    let moved = "";
+    for (const which of ["from", "to"] as const) {
+      const ref = p[which];
+      if (ref === undefined) continue;
+      const index = indexV1(doc);
+      const vertex = resolveVertex(index, r(ctx, ref));
+      const why = cannotReconnect(index, id, which, vertex);
+      if (why) throw new AgentError(why);
+      reconnectTransition(doc, id, which, vertex);
+    }
+    if (p.from !== undefined || p.to !== undefined) {
+      const after = indexV1(doc);
+      const t = after.transitions.get(id)!;
+      moved = `: ${vertexPath(after, t.from)} -> ${vertexPath(after, t.to)}`;
+    }
     if (p.no_trigger) {
       if (internal) throw new AgentError("an internal transition needs its event");
       setTrigger(doc, id, undefined);
@@ -524,7 +543,7 @@ const transitionSet = command({
       makeRoom(doc, owner);
     }
     if (!internal) roomForLabel(doc, id);
-    return { id, text: `changed ${id}` };
+    return { id, text: `changed ${id}${moved}` };
   },
 });
 

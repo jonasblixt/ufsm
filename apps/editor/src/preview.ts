@@ -34,6 +34,11 @@ export function drawGhost(ctx: CanvasRenderingContext2D, b: Box, round: boolean,
   outline(ctx, b, round, scale, C.selection, true);
 }
 
+/** The vertex a dragged transition end would move to, outlined as a target is while a transition is drawn. */
+export function drawTarget(ctx: CanvasRenderingContext2D, b: Box, ok: boolean, scale: number): void {
+  outline(ctx, b, false, scale, ok ? C.ok : C.refuse, false);
+}
+
 /**
  * The transition being drawn: source outlined, dashed line from `start` (on the source's outline) through the bend
  * points to the pointer, target outlined.

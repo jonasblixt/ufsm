@@ -876,3 +876,12 @@ Measured over the 21 valid legacy models (864 KB):
   Up): editor.ufsm's Split is now {What, Region} (`r`, then the side; the second `r` of `s r r` is "right"), rebuilt
   by the same script from the model before the first split keys; hints, menu key labels, Properties text, KEYMAP.md,
   the trace and the browser check (`s r r`, `s r u`; still never run) follow.
+- 2026-12-02 Moving a transition's end to another vertex (Jonas; the E4 follow-up). Core (`edit/create.ts`):
+  `cannotReconnect` (the rules of cannotConnect for the end that moves; an initial state's own transition does not
+  count against moving its target) and `reconnectTransition` (changes `from`/`to` in place; a free route's bend points
+  and label are stored again against the region now containing both ends, an S route drops its jog, a self-transition
+  becomes the automatic loop). Editor: `reconnectTargetAt` in hit.ts decides slide or move per pointer position (the
+  drag keeps it in `drag.reconnect`), `drawOverlay` outlines the target, the status line says where the end goes or
+  why not; a refused target leaves the preview equal to the document at drag start. No change to editor.ufsm. Agent:
+  `transition.set {from, to}`. Tests in create.test.ts, agent.test.ts and the editor's workspace.test.ts. Not run: the
+  browser check (no Playwright on this machine; no checks added to it) and the real UI.

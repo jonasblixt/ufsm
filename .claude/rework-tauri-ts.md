@@ -226,8 +226,14 @@ tested behaviour (unit tests, traces of the editor model, headless browser check
       navigation of the menus (Alt, arrows)
 - [x] E4 Create/delete: palette tools and the old `a` + key map (state, region, transition, initial, final, histories,
       fork, join, terminate, bend point), delete with cascade, copy/cut/paste (Ctrl+c/x/v), id generation (2026-10-09)
-- [ ] E4 follow-ups: Jonas to try it in `npm run dev`; reconnect a transition end to another vertex by dragging it (E3's
-      end handles only slide along the same vertex); the system clipboard (JSON text) so fragments survive a restart and
+- [x] Move a transition's end to another vertex (Jonas 2026-12-02, decisions log): core `cannotReconnect` /
+      `reconnectTransition`, the end handle's drag (slides near its own vertex's outline, moves beyond it; target
+      outlined, reason in the status line), agent `transition.set {from, to}` (2026-12-02)
+- [ ] Reconnect follow-ups: Jonas to try it in `npm run dev` (the 10 px keep distance, `RECONNECT_KEEP_PX` in hit.ts;
+      nested states, a child close to its parent's border); the browser check has no checks for it (no Playwright on
+      the machine used); From/To pickers in Properties; a free route dropped without bend points keeps its other end
+      where it was (not re-aimed along the centre line as a new straight transition is)
+- [ ] E4 follow-ups: Jonas to try it in `npm run dev`; the system clipboard (JSON text) so fragments survive a restart and
       reach other windows; macOS: its "delete" key sends Backspace (up one level), so Delete needs fn+Delete or the
       Edit menu (make Backspace delete when something is selected, on macOS only?); delete a region from the canvas
       (today only via Properties); a region added to a nested state can stick out of its parent band (grow ancestors

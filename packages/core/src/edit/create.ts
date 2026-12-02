@@ -17,10 +17,12 @@ import {
   nearestEnd,
   regionLayoutOf,
   diagramOf,
+  setEdgeEnd,
   shiftRegionAnnotations,
   snap,
   MIN_BAR,
   MIN_STATE,
+  type EdgeEndName,
 } from "./layout";
 import { annotationKind, arrowEndPoint } from "../diagram/annotations";
 import {
@@ -498,6 +500,85 @@ export function addTransition(
   }
 
   return id;
+}
+
+/**
+ * Why end `which` of a transition cannot move to vertex `vertexId` (a message for the user), or undefined when it
+ * can: the rules of cannotConnect for the end that moves. An internal transition has no ends to move. The trigger,
+ * guard and actions are not looked at: the design rule check reports a trigger that does not fit the new source.
+ */
+export function cannotReconnect(
+  index: DocIndex,
+  transitionId: Id,
+  which: EdgeEndName,
+  vertexId: Id,
+): string | undefined {
+  const t = index.transitions.get(transitionId);
+  if (!t) {
+    return index.internals.has(transitionId)
+      ? "An internal transition stays in its state."
+      : `unknown transition ${transitionId}`;
+  }
+  const v = index.vertices.get(vertexId)?.vertex;
+  if (!v) return `unknown vertex ${vertexId}`;
+  if (t[which] === vertexId) return undefined;
+  // the other end stays, so only the moved end's own rules apply (the transition is not yet one of `vertexId`'s)
+  if (which === "from") return cannotConnect(index, vertexId);
+  return v.kind === "initial" ? "An initial state cannot be the target of a transition." : undefined;
+}
+
+/**
+ * Move end `which` of a transition to vertex `vertexId`: the transition keeps its id, trigger, guard, actions and its
+ * place in the list, only its source or target changes. With `at` (absolute, where the user dropped the end) the end
+ * attaches as close to it as possible (pinned on an S route); without it an S end is automatic and a free end attaches
+ * nearest to the route's neighbouring point. The other end stays where it is. A free route keeps its bend points and
+ * label where they are on the sheet (they are stored again, relative to the region now containing both ends); an S
+ * route loses its stored jog, which belonged to the old pair of ends. A transition that becomes a self-transition is
+ * drawn as the automatic loop. Onto the vertex the end is on already, only `at` has an effect (setEdgeEnd). Check
+ * cannotReconnect first.
+ */
+export function reconnectTransition(
+  doc: UfsmDocument,
+  transitionId: Id,
+  which: EdgeEndName,
+  vertexId: Id,
+  at?: Point,
+): void {
+  const index = indexV1(doc);
+  const t = doc.machine.transitions.find((x) => x.id === transitionId);
+  if (!t) throw new Error(`unknown transition ${transitionId}`);
+  const v = index.vertices.get(vertexId)?.vertex;
+  if (!v) throw new Error(`unknown vertex ${vertexId}`);
+  if (t[which] === vertexId) {
+    if (at) setEdgeEnd(doc, transitionId, which, at);
+    return;
+  }
+  const layouts = diagramOf(doc).transitions;
+  const e = layouts[transitionId];
+  const before =
+    e && index.vertices.has(t.from) && index.vertices.has(t.to) ? edgeGeometry(index, transitionId) : undefined;
+  t[which] = vertexId;
+  if (!e || t.from === t.to) {
+    layouts[transitionId] = { route: "s" };
+    return;
+  }
+  const after = indexV1(doc);
+  if (e.route === "s") {
+    if (at) e[which] = endAt(after, vertexId, at);
+    else delete e[which];
+    delete e.jog;
+    return;
+  }
+  const o = edgeOrigin(after, transitionId);
+  const points = before?.points ?? [];
+  const bends = points.slice(1, -1);
+  // without a drop point: towards the neighbouring bend point, or the other end
+  const towards = at ?? (which === "from" ? points[1] : points[points.length - 2]);
+  if (towards) e[which] = nearestEnd(vertexBox(after, vertexId), towards, isRoundKind(v.kind));
+  if (bends.length > 0) e.via = bends.map((p): [number, number] => [Math.round(p.x - o.x), Math.round(p.y - o.y)]);
+  if (e.label && before?.label) {
+    e.label = { x: Math.round(before.label.x - o.x), y: Math.round(before.label.y - o.y), w: e.label.w };
+  }
 }
 
 /**

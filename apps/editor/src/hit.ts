@@ -97,6 +97,43 @@ export function hitTest(index: DocIndex, sheet: Region, x: number, y: number, sl
   return hit;
 }
 
+/** Distance from a point to a box's outline (0 on it), from inside or outside. */
+function outlineDistance(b: Box, x: number, y: number): number {
+  const dx = Math.max(b.x - x, 0, x - b.x - b.w),
+    dy = Math.max(b.y - y, 0, y - b.y - b.h);
+  if (dx > 0 || dy > 0) return Math.hypot(dx, dy);
+  return Math.min(x - b.x, b.x + b.w - x, y - b.y, b.y + b.h - y);
+}
+
+/** How far from the outline of the vertex it is on a dragged transition end still slides along it, screen pixels. */
+export const RECONNECT_KEEP_PX = 10;
+
+/**
+ * The vertex a transition end dragged to world point (x, y) on `sheet` would move to, or undefined when the drag only
+ * slides the end along the vertex it is on: nothing under the pointer, that vertex itself (innermost, as hitTest), or
+ * another one while the pointer is within `keep` of that vertex's outline (dragging along the side of a nested state
+ * wanders over its parent; along a composite's border over a child close inside it).
+ */
+export function reconnectTargetAt(
+  index: DocIndex,
+  sheet: Region,
+  transitionId: string,
+  end: "from" | "to",
+  x: number,
+  y: number,
+  slop: number,
+  keep: number,
+): string | undefined {
+  const t = index.transitions.get(transitionId);
+  const v = hitTest(index, sheet, x, y, slop).vertex;
+  if (!t || !v || v.id === t[end]) return undefined;
+  const cur = index.vertices.get(t[end])?.vertex;
+  let shown = false;
+  if (cur) forEachVisible(index, sheet, (w) => void (shown ||= w === cur));
+  if (cur && shown && outlineDistance(drawnBox(index, cur), x, y) <= keep) return undefined;
+  return v.id;
+}
+
 /**
  * How a selection rectangle picks elements, as in CAD tools:
  * `enclosed` (dragged to the right) takes what lies completely inside;
