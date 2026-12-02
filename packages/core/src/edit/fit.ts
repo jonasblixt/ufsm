@@ -10,7 +10,8 @@ import type { Id, State, UfsmDocument } from "../format/model";
 import { GRID } from "../format/model";
 import { indexV1, type DocIndex } from "../model/doc-index";
 import { isSheet, regionBoxes, vertexBox, type Box } from "../diagram/geometry";
-import { moveRegionSplit, moveVertices, resizeVertex } from "./layout";
+import { MIN_BAND, moveRegionSplit, moveVertices, resizeVertex, shiftRegionAnnotations } from "./layout";
+import { annotationBounds, annotationIds, annotationLayoutOf } from "./annotations";
 
 /** Room kept between a band's edge and the contents that made it grow. */
 export const FIT_PAD = 40;
@@ -79,8 +80,58 @@ export function growBand(doc: UfsmDocument, stateId: Id, k: number, d: number): 
     index = indexV1(doc);
     const s = index.vertices.get(stateId)!.vertex as State;
     moveVertices(doc, bandContents(index, s, j + 1), 0, d);
+    shiftRegionAnnotations(doc, new Set([s.regions![j + 1]!.id]), 0, d);
     index = indexV1(doc);
     const band = regionBoxes(index, index.vertices.get(stateId)!.vertex as State)[j]!.box;
     moveRegionSplit(doc, stateId, j, band.y + band.h + d);
   }
+}
+
+/**
+ * The lowest height band `k` of a state can take: its contents (vertices and notes) with `pad` below them, and at
+ * least MIN_BAND.
+ */
+export function minBandHeight(index: DocIndex, s: State, k: number, pad = FIT_PAD): number {
+  const r = s.regions?.[k];
+  const band = regionBoxes(index, s)[k]?.box;
+  if (!r || !band) return MIN_BAND;
+  const bottoms = [
+    ...r.states.map((v) => vertexBox(index, v.id)),
+    ...annotationIds(index, [
+      ...Object.keys(index.doc.diagram?.notes ?? {}),
+      ...Object.keys(index.doc.diagram?.frames ?? {}),
+    ]).flatMap((id) => (annotationLayoutOf(index, id)?.region === r.id ? [annotationBounds(index, id)!] : [])),
+  ].map((b) => b.y + b.h + pad - band.y);
+  return Math.max(MIN_BAND, up(Math.max(0, ...bottoms)));
+}
+
+/**
+ * Give band `k` of a state the height `h` (snapped up to the grid): the state grows or shrinks by the difference at
+ * the bottom, and the bands below move with their contents, keeping their heights. A band is never made smaller than
+ * minBandHeight. Returns the height set.
+ */
+export function setBandHeight(doc: UfsmDocument, stateId: Id, k: number, h: number): number {
+  let index = indexV1(doc);
+  const s0 = index.vertices.get(stateId)?.vertex;
+  if (s0?.kind !== "state" || !s0.regions?.[k]) return 0;
+  const cur = regionBoxes(index, s0)[k]!.box.h;
+  const want = Math.max(up(h), minBandHeight(index, s0, k));
+  const d = want - cur;
+  if (d > 0) growBand(doc, stateId, k, d);
+  if (d >= 0) return want;
+  // shrinking: from band k down, each separator moves up by -d and the contents of the band below it follow
+  const last = s0.regions.length - 1;
+  for (let j = k; j < last; j++) {
+    index = indexV1(doc);
+    const band = regionBoxes(index, index.vertices.get(stateId)!.vertex as State)[j]!.box;
+    moveRegionSplit(doc, stateId, j, band.y + band.h + d);
+    index = indexV1(doc);
+    const s = index.vertices.get(stateId)!.vertex as State;
+    moveVertices(doc, bandContents(index, s, j + 1), 0, d);
+    shiftRegionAnnotations(doc, new Set([s.regions![j + 1]!.id]), 0, d);
+  }
+  index = indexV1(doc);
+  const b = vertexBox(index, stateId);
+  resizeVertex(doc, stateId, { bottom: b.y + b.h + d });
+  return want;
 }

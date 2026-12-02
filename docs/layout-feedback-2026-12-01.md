@@ -18,7 +18,8 @@ A second machine (69 transitions, three sheets) got only small changes: three la
 one composite grown 80 units to make room for a label, one jog set.
 
 The lessons for whoever draws by hand are in the style guide (`skills/ufsm-modeling/style-guide.md`, rule 7 and
-*Polishing*). What follows is what the layout could do itself, in order of effect.
+*Polishing*). Two of the changes had no agent command and now do: a band's height (`region.set {"height": ...}`)
+and moving a note (`vertex.move` with its id). What follows is what the layout could do itself, in order of effect.
 
 ## 1. Put a dense region on a sheet of its own, also when everything fits
 

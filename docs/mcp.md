@@ -70,7 +70,10 @@ never uses the editor, and `--connect PORT` uses only the editor.
 | Tool | What it does |
 |---|---|
 | `skill_reference` | The bundled guides: the workflow (`SKILL.md`) and the style guide (`style-guide.md`), also as resources `ufsm://skill/ufsm-modeling/<file>` |
-| `inspect_machine` | The machine as an outline: the state tree with ids and boxes, transitions with labels, declarations with use counts, and the design rule check's findings with sheet and zone. Read-only. |
+| `inspect_machine` | The machine as an outline: the state tree with ids and boxes (and the bands of orthogonal |
+| | regions), transitions with labels, declarations with use counts, notes and frames (with the states a |
+| | note is drawn over), the sheets with their line counts (straight, jogs, bends, crossings), and the |
+| | design rule check's findings with sheet and zone. Read-only. |
 | `compare` | The open machine against another version of it (`path`: a `.ufsm` file; `git`: a revision of |
 | | the machine's own file, or of `path`'s): model changes first, then documentation, then drawing changes, |
 | | and a summary. Read-only. |
@@ -124,7 +127,8 @@ a released binary has nothing to compare and says nothing. The code is in `packa
 ## Edit commands
 
 `state.add`, `pseudo.add`, `transition.add`, `region.add`, `internal.add`, `timer.add`, `note.add`, `state.set`,
-`transition.set`, `transition.layout`, `region.set`, `state.fit`, `vertex.move`, `vertex.resize`, `delete`,
+`transition.set`, `transition.layout`, `region.set` (also a band's height), `state.fit`, `vertex.move` (also notes and
+frames), `vertex.resize`, `delete`,
 `decl.add`, `decl.rename`, `decl.delete`, `machine.set`, `options.set` (signal queue, livelock bound, debug info, trace
 hooks), `target.set` (the code generator, its output folder and settings), `layout.region` (automatic layout of a
 region). They live in `packages/core/src/agent/commands.ts`, each with

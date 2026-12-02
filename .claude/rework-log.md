@@ -824,3 +824,11 @@ Measured over the 21 valid legacy models (864 KB):
   are computed live): spans are now kept as numbers. The compare tool and the stale-server notice came from a
   subagent (agent/compare.ts, cli/mcp/versions.ts, cli/mcp/code-version.ts; tests compare.test.ts, versions.test.ts).
   transition.layout's label now puts the text exactly where asked (the anchor snaps; the text is corrected after).
+- 2026-12-01 A4f, the skill after docs/layout-feedback-2026-12-01.md: SKILL.md gets a "Decide the sheets" step before
+  the layout (dense regions on their own sheet also when everything fits) and a polish step measured by line counts;
+  the style guide's Polishing is one ordered list with the command for each step instead of two case reports. Two of
+  the person's changes had no agent command, so they are now: `region.set {height}` (edit/fit.ts `setBandHeight`; the
+  bands below move with their contents, never below `minBandHeight`) and `vertex.move` on a note or frame
+  (`moveSelection`). `inspect_machine` shows the bands of orthogonal regions, a "notes and frames" section (a note
+  over a state is marked), and each sheet's line counts (drawingMetrics), so a polish can be measured without running
+  layout.region again. `growBand` now moves the notes of the bands below too (it moved only their vertices).

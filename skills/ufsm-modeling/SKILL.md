@@ -32,16 +32,22 @@ sheet is not done. Read `style-guide.md` (skill_reference `{"file": "style-guide
    starts each, with its guards set). From then on replay it with `run_trace` after every change, a change to the
    drawing included: an edit that looks like tidying can change behaviour (a self-transition made internal no longer
    runs exit and entry actions).
-5. **Lay it out.** Run `layout.region {}` once, after the whole machine is built: it lays out the root and every
+5. **Decide the sheets.** Put every dense region on a sheet of its own before the layout:
+   `region.set {"region": "Controller", "own_sheet": true}` for a region with more than about seven states, nested
+   composites with contents of their own, or most of the machine's lines. Do it also when everything would fit on one
+   sheet: the layout never moves a region to another sheet, and the regions left behind get room to spread.
+6. **Lay it out.** Run `layout.region {}` once, after the whole machine is built: it lays out the root and every
    region inside it. Then `screenshot` every sheet (`inspect_machine` lists them) and read the warnings, and the line
    counts the reply gives per sheet (straight lines, jogs, bends, crossings).
-6. **Fix what remains, by hand.** The usual cases are a machine wider than the sheet (`outside-frame`) and an error
+7. **Fix what remains, by hand.** The usual cases are a machine wider than the sheet (`outside-frame`) and an error
    state put at the end of the main row; the style guide's "Fixing a layout" says what to do for each. Don't run
    `layout.region` again after fixing by hand: it replaces every position in the region.
-7. **Polish.** With no warnings left, make it read as a person would draw it (style guide, "Polishing"): every line
-   that can be straight is, outcomes stand under the state their line leaves, siblings in a row share their size.
-   Replay the trace.
-8. **Save** (`save`), and `generate` when asked. When a person changes the drawing afterwards, `compare` it with the
+8. **Polish.** With no warnings left, make it read as a person would draw it: work through the style guide's
+   "Polishing" list in its order (spare height to orthogonal regions, hubs as tall as their lines, straight lines,
+   parallel there-and-back pairs, outcomes under their source, labels and notes clear of states). `inspect_machine`
+   gives each sheet's line counts: keep a change when straight lines go up and jogs, bends and crossings go down, and
+   look at a screenshot. Replay the trace.
+9. **Save** (`save`), and `generate` when asked. When a person changes the drawing afterwards, `compare` it with the
    version you made (`{"git": "HEAD~1"}` or a path): it lists what they changed, behaviour first; learn from it.
 
 ## Commands
@@ -75,6 +81,9 @@ sheet is not done. Read `style-guide.md` (skill_reference `{"file": "style-guide
 - `state.set` changes a state's name or its entry and exit actions. `internal.add` adds a reaction that does not
   leave the state. `timer.add` adds a timer that starts on entry and sends its event. `delete` removes elements with
   their contents.
+- `region.set` names a region, puts it on a sheet of its own (`own_sheet`) or sets the height of its band among
+  orthogonal regions (`height`). `vertex.move` and `vertex.resize` place states and pseudo states; `vertex.move` also
+  moves a note or frame by its id.
 
 A composite state with two orthogonal regions, history in one of them, a timer and an internal transition (a
 fragment: the root still needs its initial state):

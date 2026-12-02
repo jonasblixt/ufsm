@@ -438,6 +438,13 @@ Goal (Jonas): an experience like SolidCraft's MCP, and diagrams that agents draw
       drawing) with tests/traces/jota.json, and a ratchet test against it; `compare` tool (the open machine against a
       file or git revision, behaviour first) and a stale-server notice (subagent); skill: keep a trace beside a model
       and replay it after every change, a polish step, compare after a person's touch-up; style guide: Polishing
+- [x] A4f (2026-12-01, from docs/layout-feedback-2026-12-01.md): the skill asks for dense regions on their own sheet
+      before the layout and polishes in the order of effect, each step with its command; `region.set {height}` for a
+      band, `vertex.move` on notes and frames, `inspect_machine` with bands, notes (over a state: marked) and line
+      counts per sheet
+- [ ] A4f follow-ups: what layout.region could do itself (the feedback doc's list: own sheets for dense regions, spare
+      height to bands, hubs sized to their lines, labels off borders, notes moved); try the skill on the controller
+      machine of the feedback (not in the repo) and compare with the person's touch-up
 - [ ] A4d/A4e follow-ups: the straightening's guard (each vertex keeps its side of every sibling) also refuses moves a
       person makes (Committing down level with a state inside Waiting): narrow it to the siblings it could pass; jota's
       ratchet stands at 40 straight, 5 jogs, 3 crossings, 6 findings against the person's 45, 3, 0, 0;

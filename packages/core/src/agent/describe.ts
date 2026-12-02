@@ -11,7 +11,9 @@ import type { Id, Region, UfsmDocument, Vertex } from "../format/model";
 import { OPTION_DEFAULTS, OPTION_KEYS, selectedTarget } from "../format/options";
 import { declName, type DocIndex } from "../model/doc-index";
 import { actionLabel, internalTransitionLabel, transitionLabel } from "../model/labels";
-import { isOffPage, vertexBox } from "../diagram/geometry";
+import { isOffPage, regionBoxes, vertexBox, type Box } from "../diagram/geometry";
+import { annotationBox } from "../diagram/annotations";
+import { drawingMetrics } from "../check/readability";
 import { locate, locationText, paperOf, sheetInfo, sheets } from "../diagram/sheet";
 import { declUses } from "../edit/props";
 import { regionPath, vertexPath } from "./refs";
@@ -27,10 +29,8 @@ export interface DescribeOptions {
   selection?: Id[];
 }
 
-const boxText = (index: DocIndex, id: Id): string => {
-  const b = vertexBox(index, id);
-  return `[${b.x},${b.y} ${b.w}x${b.h}]`;
-};
+const fmtBox = (b: Box): string => `[${b.x},${b.y} ${b.w}x${b.h}]`;
+const boxText = (index: DocIndex, id: Id): string => fmtBox(vertexBox(index, id));
 
 function vertexLine(index: DocIndex, v: Vertex, layout: boolean): string {
   const parts = [
@@ -55,8 +55,14 @@ function tree(index: DocIndex, region: Region, depth: number, layout: boolean, o
   for (const v of region.states) {
     out.push(pad + vertexLine(index, v, layout));
     if (v.kind !== "state") continue;
-    for (const r of v.regions ?? []) {
-      const own = isOffPage(index, r.id) ? `  (drawn on sheet ${sheetInfo(index, r).number})` : "";
+    const bands = layout ? regionBoxes(index, v) : [];
+    for (const [k, r] of (v.regions ?? []).entries()) {
+      const band = bands[k]?.box;
+      const own = isOffPage(index, r.id)
+        ? `  (drawn on sheet ${sheetInfo(index, r).number})`
+        : (v.regions?.length ?? 0) > 1 && band
+          ? `  band ${fmtBox(band)}`
+          : "";
       out.push(`${pad}  region ${r.id}${r.name ? ` ${JSON.stringify(r.name)}` : ""}${own}`);
       tree(index, r, depth + 2, layout, out);
     }
@@ -118,15 +124,58 @@ export function describeMachine(index: DocIndex, findings: readonly Diagnostic[]
       const items = list.map((x) => `${x.name}(${declUses(index, x.id).length})`);
       out.push(`  ${title}: ${items.length ? items.join(" ") : "-"}`);
     }
-    if (sheetList.length > 1) {
+    const notes = notesText(index, layout);
+    if (notes.length) out.push("", "notes and frames:", ...notes);
+    if (sheetList.length > 1 || layout) {
+      // with the drawing: how its lines read per sheet, the measure a polish improves (straight up; jogs, bends and
+      // crossings down), as layout.region's reply gives it
       out.push("", "sheets:");
-      sheetList.forEach((s, i) => out.push(`  ${i + 1} ${JSON.stringify(s.name)} region ${s.region.id}`));
+      sheetList.forEach((s, i) => {
+        const m = layout ? drawingMetrics(index, s.region) : undefined;
+        const lines = m?.lines
+          ? `: ${m.lines} lines, ${m.straight} straight, ${m.jogs} jogs, ${m.bends} bends, ${m.crossings} crossings`
+          : "";
+        out.push(`  ${i + 1} ${JSON.stringify(s.name)} region ${s.region.id}${lines}`);
+      });
     }
   }
 
   out.push("", problemsText(index, findings));
   return out.join("\n");
 }
+
+/**
+ * One line per note and frame: id, region, box (with layout), the text's first line, and the states it is drawn over
+ * (a note belongs beside the states it explains, never over one).
+ */
+function notesText(index: DocIndex, layout: boolean): string[] {
+  const d = index.doc.diagram;
+  const out: string[] = [];
+  const items = [
+    ...Object.entries(d?.notes ?? {}).map(([id, n]) => ({ id, kind: n.todo ? "todo note" : "note", text: n.text })),
+    ...Object.entries(d?.frames ?? {}).map(([id, f]) => ({ id, kind: "frame", text: f.caption ?? "" })),
+  ];
+  for (const { id, kind, text } of items) {
+    const b = annotationBox(index, id);
+    const region = (d?.notes?.[id] ?? d?.frames?.[id])!.region;
+    if (!b || !index.regions.has(region)) continue;
+    const first = text.split("\n", 1)[0] ?? "";
+    const shown = first.length > 50 ? `${first.slice(0, 49)}…` : first;
+    const parts = [`  ${id} ${kind} in ${regionPath(index, region)}`];
+    if (layout) parts.push(fmtBox(b));
+    if (shown) parts.push(JSON.stringify(shown));
+    if (kind !== "frame") {
+      const under = [...index.vertices.values()]
+        .filter(({ vertex, region: r }) => r.id === region && overlaps(b, vertexBox(index, vertex.id)))
+        .map(({ vertex }) => vertexPath(index, vertex.id));
+      if (under.length) parts.push(`(over ${under.join(", ")}: move it clear)`);
+    }
+    out.push(parts.join("  "));
+  }
+  return out;
+}
+
+const overlaps = (a: Box, b: Box): boolean => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
 
 /**
  * The file an outline's first line names (`..., file /x/dimmer.ufsm (unsaved changes)`), or undefined for a machine not

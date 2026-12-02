@@ -20,6 +20,7 @@ import {
   type Id,
   type Paper,
   type PseudoKind,
+  type State,
   type TimerUnit,
   type UfsmDocument,
 } from "../format/model";
@@ -27,7 +28,7 @@ import { ancestors, commonRegion, indexV1, type DocIndex } from "../model/doc-in
 import { transitionLabelBox } from "../diagram/label-layout";
 import { transitionLabel } from "../model/labels";
 import { drawingMetrics } from "../check/readability";
-import { edgeGeometry, routeInfo, vertexBox, type Box } from "../diagram/geometry";
+import { edgeGeometry, isOffPage, regionBoxes, routeInfo, vertexBox, type Box } from "../diagram/geometry";
 import { sideLength } from "../diagram/route";
 import {
   BAR_THICKNESS,
@@ -41,6 +42,7 @@ import {
   deleteElements,
 } from "../edit/create";
 import {
+  MIN_BAND,
   cannotOffPage,
   moveVertices,
   resetJog,
@@ -77,8 +79,8 @@ import {
   timerDurationProblem,
   timerNameProblem,
 } from "../edit/props";
-import { addNote } from "../edit/annotations";
-import { growToFit } from "../edit/fit";
+import { addNote, annotationBounds, moveSelection } from "../edit/annotations";
+import { growToFit, setBandHeight } from "../edit/fit";
 import { layoutRegion } from "../edit/auto-layout";
 import { CODE_TARGETS, type CodeTarget } from "../format/options";
 import { C_TARGET_KEYS } from "../backends/c";
@@ -726,12 +728,13 @@ const timerAdd = command({
 const regionSet = command({
   id: "region.set",
   label: "Change region",
-  doc: "Name a region, or draw it on a sheet of its own (own_sheet: true) so a crowded composite state stays readable, or back inline.",
+  doc: "Name a region, or draw it on a sheet of its own (own_sheet: true) so a crowded composite state stays readable, or back inline. height sets the height of a region's band inside its state (orthogonal regions are bands stacked top to bottom): the state grows or shrinks by the difference and the bands below move with their contents; a band never gets smaller than its contents need.",
   params: Type.Object(
     {
       region: Ref("region id, or a state with one region"),
       name: opt(Type.String()),
       own_sheet: opt(Type.Boolean()),
+      height: opt(Size("the band's height", MIN_BAND)),
     },
     closed,
   ),
@@ -746,17 +749,32 @@ const regionSet = command({
       if (why) throw new AgentError(why);
       setOffPage(doc, id, p.own_sheet);
     }
-    return { id, text: `region ${regionPath(indexV1(doc), id)} (${id})` };
+    let band = "";
+    if (p.height !== undefined) {
+      const index = indexV1(doc);
+      const owner = index.regions.get(id)?.owner;
+      if (!owner || isOffPage(index, id))
+        throw new AgentError(
+          `${regionPath(index, id)} is drawn on a sheet of its own: it has no band to size (only a region drawn inside its state has one)`,
+        );
+      const k = owner.regions!.findIndex((x) => x.id === id);
+      const got = setBandHeight(doc, owner.id, k, p.height);
+      makeRoom(doc, owner.id);
+      const after = indexV1(doc);
+      const b = regionBoxes(after, after.vertices.get(owner.id)!.vertex as State)[k]!.box;
+      band = ` band [${b.x},${b.y} ${b.w}x${b.h}]${got > p.height ? ` (its contents need ${got})` : ""}; ${vertexPath(after, owner.id)} ${box(after, owner.id)}`;
+    }
+    return { id, text: `region ${regionPath(indexV1(doc), id)} (${id})${band}` };
   },
 });
 
 const vertexMove = command({
   id: "vertex.move",
   label: "Move vertex",
-  doc: "Move a vertex with its contents: to an absolute top-left (x, y) or by (dx, dy). It stays inside its region's band; the enclosing states grow when it moves right or down past their edge. The reply names attached transitions whose ends stay pinned (transition.layout reset makes them automatic).",
+  doc: "Move a vertex with its contents: to an absolute top-left (x, y) or by (dx, dy). It stays inside its region's band; the enclosing states grow when it moves right or down past their edge. The reply names attached transitions whose ends stay pinned (transition.layout reset makes them automatic). A note or frame (its id, as inspect_machine lists them) moves the same way, but freely: it then belongs to the region under its top-left corner.",
   params: Type.Object(
     {
-      vertex: Ref("the vertex"),
+      vertex: Ref("the vertex, or a note or frame"),
       x: opt(Coord()),
       y: opt(Coord()),
       dx: opt(Delta()),
@@ -767,7 +785,20 @@ const vertexMove = command({
   run(ctx, p) {
     const { doc } = ctx;
     let index = indexV1(doc);
-    const id = resolveVertex(index, r(ctx, p.vertex));
+    const ref = r(ctx, p.vertex);
+    if (doc.diagram?.notes?.[ref] || doc.diagram?.frames?.[ref]) {
+      const a = annotationBounds(index, ref)!;
+      const kind = doc.diagram.notes?.[ref] ? "note" : "frame";
+      moveSelection(
+        doc,
+        [ref],
+        p.x !== undefined ? p.x - a.x : (p.dx ?? 0),
+        p.y !== undefined ? p.y - a.y : (p.dy ?? 0),
+      );
+      const b = annotationBounds(indexV1(doc), ref)!;
+      return { id: ref, text: `${kind} ${ref} [${b.x},${b.y} ${b.w}x${b.h}]` };
+    }
+    const id = resolveVertex(index, ref);
     const b = vertexBox(index, id);
     const dx = p.x !== undefined ? p.x - b.x : (p.dx ?? 0),
       dy = p.y !== undefined ? p.y - b.y : (p.dy ?? 0);

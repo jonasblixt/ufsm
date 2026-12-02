@@ -128,45 +128,52 @@ below the composite, along the gap, and up into its target. A straight line or a
 
 ## Polishing
 
-What a person changes after the layout, measured on a 26-state machine they touched up by hand (straight lines from
-39 to 45 of 52, jogs 6 to 3, corners 23 to 11, a quarter less line, no crossings):
+A person touching up a diagram after the layout makes it read clearly better. Measured on two machines: on a 26-state
+one, straight lines went from 39 to 45 of 52 and corners from 23 to 11; on a 29-vertex one in four orthogonal regions,
+straight lines from 23 to 31 of 48, jogs from 14 to 3, corners from 49 to 27 and readability warnings from 19 to 1.
+This is what they did, in order of effect; work through it in this order. `inspect_machine` gives each sheet's line
+counts under `sheets:`: straight lines should go up, jogs, bends and crossings down. Replay the trace when done.
 
-- **Straight lines by moving or stretching, not by routing.** A line that steps sideways between two states is made
-  straight by moving one end level with the other (`vertex.move`), or by stretching the target a little so the line
-  meets its side (`vertex.resize`): a state twice as tall to catch a line reads better than a jog. This holds across a
-  composite's border too: line up the state inside with the state outside.
-- **Outcomes under their source.** A state that a line from inside a composite leads to (a result, an error, a retry)
-  stands right under the state the line leaves, so the line drops straight; outcomes of one composite stand in a row in
-  the order of their sources, so no lines cross.
-- **There and back as two parallel lines.** A state left for a while and returned from (a back-off, a pause) stands
-  beside the line it leaves from, its two lines straight and parallel; several such states side by side, the same
-  size, rather than one under the other.
-- **A side trip across the flow.** A state on a detour (`A -> B -> C` beside `A -> C`) stands next to `A`, across the
-  flow, and its line on to `C` runs parallel to `A -> C`.
-- **Siblings in a row share their size**, and states in a column their width.
-- **Self-transition or internal transition.** An internal transition draws no loop, but it is not the same: it runs no
-  exit and entry actions. Keep the loop when those actions do the work (asking again, restarting a timer).
+1. **Sheets first.** The dense regions are on sheets of their own before the layout (rule 7). If a sheet still looks
+   crowded after it, put the region with the most lines on its own sheet and run `layout.region {}` again: the rest
+   follows from the room that gives.
+2. **Spare height to orthogonal regions.** The layout packs bands at their minimum height. When the sheet has room,
+   share it out among the bands, roughly by how many states and lines each holds:
+   `region.set {"region": "Controller/Display", "height": 350}` (the state grows, the bands below move with their
+   contents; `inspect_machine` shows each band as `band [x,y wxh]`). Then spread the band's states into the room.
+3. **A hub as tall as its lines.** A state that many lines meet (an idle state, "nothing pending") needs about 40 units
+   of side per line with its label, often two or three times its height: `vertex.resize {"vertex": "Idle", "h": 480}`.
+   Then give each line a height of its own on that side, level with its other end, so it runs straight: move the other
+   end level with it, or pin the end, `transition.layout {"transition": "t7", "to": {"side": "left", "offset": 60}}`
+   (the offset counts from the side's top, or its left end).
+4. **Straight lines by moving or stretching, not by routing.** A line that steps sideways between two states is made
+   straight by moving one end level with the other (`vertex.move`), or by stretching the target a little so the line
+   meets its side (`vertex.resize`): a state twice as tall to catch a line reads better than a jog. This holds across a
+   composite's border too: line up the state inside with the state outside.
+5. **There and back as two parallel lines.** A state left for a while and returned from (a back-off, a pause) stands
+   beside the line it leaves from, its two lines straight and parallel; several such states side by side, the same
+   size, rather than one under the other. When a state goes to each child of a composite and back (Idle to Opening and
+   back, Idle to Closing and back), the composite stands beside the state with those children level with it: the
+   four lines run straight, two by two, each label above its own line.
+6. **Outcomes under their source.** A state that a line from inside a composite leads to (a result, an error, a retry)
+   stands right under the state the line leaves, so the line drops straight; outcomes of one composite stand in a row
+   in the order of their sources, so no lines cross. Several lines from one composite to the same state (a time-out
+   and invalid input, both to an error) leave its bottom and run together along a lane below the row, rather than
+   across the region: pin each `from` to the bottom, 40 apart, and give their jogs 20 apart with `transition.layout`,
+   `{"transition": "t12", "from": {"side": "bottom", "offset": 60}, "to": {"side": "top"}, "jog": 620}`.
+7. **A side trip across the flow.** A state on a detour (`A -> B -> C` beside `A -> C`) stands next to `A`, across the
+   flow, and its line on to `C` runs parallel to `A -> C`.
+8. **Siblings in a row share their size**, and states in a column their width.
+9. **Labels next to their source, off every border.** A label half across a composite's border
+   (`label-across-border`) goes just outside the line's source,
+   `transition.layout {"transition": "t3", "label": {"x": 820, "y": 300}}`, or the composite grows to take it
+   (`vertex.resize`).
+10. **Notes out of the way.** `inspect_machine` lists notes and marks one drawn over a state (`over ...`): move it
+    clear of the region's contents, `vertex.move {"vertex": "n1", "x": 40, "y": 900}`.
 
-On a second machine (29 vertices, 48 lines in four orthogonal regions, one of them with nine states and two nested
-composites), laid out on A2 where everything fit, a person's touch-up took straight lines from 23 to 31 of 48, jogs from
-14 to 3, corners from 49 to 27, crossings from 17 to 14 and readability warnings from 19 to 1, for an eighth more line.
-What they did, beyond the above:
-
-- **The dense region on a sheet of its own first.** The region with most of the lines went to its own sheet although
-  the sheet had room (rule 7). Everything else followed from the space that gave.
-- **Spare height to the regions.** On the sheet left behind, the small orthogonal regions got taller bands and their
-  states more space between them, rather than the tightest packing.
-- **A hub as tall as its lines.** A state that many lines meet (an idle state, a "nothing pending" state) was made two
-  to three times taller, so that each line meets its side at a height of its own and runs straight: about 40 units of
-  side per line with its label.
-- **A composite with a there-and-back to each child** (Idle to Opening and back, Idle to Closing and back) stands right
-  of the state, its children level with it, so the four lines are straight and run two by two, each label above its own
-  line.
-- **Outcomes along one lane.** Two lines from one composite to the same error state leave its bottom and run together
-  along a lane below the row, rather than across the region.
-- **Labels next to their source, off every border.** A label half across a composite's border was moved out, or the
-  composite grown to take it.
-- **Notes out of the way**, never over a state.
+One thing a tidy-up must not change by accident: an internal transition draws no loop, but it is not the same as a
+self-transition, because it runs no exit and entry actions. Keep the loop when those actions do the work (asking
+again, restarting a timer).
 
 ## Looking at it
 
@@ -177,5 +184,8 @@ Take a `screenshot` of every sheet and look at it the way a reviewer would:
 - Does any label sit on a line it doesn't belong to, or on another label?
 - Is anything clipped, outside the frame, or on the title block?
 - Is any region so dense it needs its own sheet?
+- Does a state meet more lines than its sides have room for, so they bunch up or jog into it?
+- Does a band or the sheet have room the drawing could use?
+- Is a note over a state?
 
 Fix what you find, then look again.

@@ -910,3 +910,86 @@ describe("agent placement and replies (review 2026-11-29)", () => {
     assert.equal(vertexPath(index, resolveVertex(index, "On/Level/Low")), "On/Low");
   });
 });
+
+describe("agent band heights and notes", () => {
+  const t = (r: { content: unknown[] }) => (r.content[0] as { text: string }).text;
+  /** dimmer with On split into Level and Fan, a note over Fan's state, laid out. */
+  function banded(): UfsmDocument {
+    const doc = dimmer();
+    runSteps(doc, [
+      { command: "region.set", params: { region: "On", name: "Level" } },
+      { command: "region.add", params: { state: "On", name: "Fan" } },
+      { command: "region.add", params: { state: "On", name: "Pump" } },
+      { command: "pseudo.add", params: { kind: "initial", in: "On/Fan" } },
+      { command: "state.add", params: { name: "Spin", in: "On/Fan" } },
+      { command: "transition.add", params: { from: "On/Fan/initial", to: "On/Fan/Spin" } },
+      { command: "pseudo.add", params: { kind: "initial", in: "On/Pump" } },
+      { command: "state.add", params: { name: "Run", in: "On/Pump" } },
+      { command: "transition.add", params: { from: "On/Pump/initial", to: "On/Pump/Run" } },
+      { command: "layout.region", params: {} },
+    ]);
+    return doc;
+  }
+  const bands = (doc: UfsmDocument): Box[] => {
+    const index = indexV1(doc);
+    const on = index.vertices.get(resolveVertex(index, "On"))!.vertex;
+    assert.equal(on.kind, "state");
+    return regionBoxes(index, on as Extract<typeof on, { kind: "state" }>).map((b) => b.box);
+  };
+
+  it("region.set height sizes one band; the state and the bands below follow with their contents", () => {
+    const doc = banded();
+    const index = indexV1(doc);
+    const [, fan0, pump0] = bands(doc);
+    const on0 = vertexBox(index, resolveVertex(index, "On"));
+    const run0 = vertexBox(index, resolveVertex(index, "On/Pump/Run"));
+    const reply = runSteps(doc, [{ command: "region.set", params: { region: "On/Fan", height: fan0!.h + 200 } }]);
+    assert.match(reply.results[0]!.text, /band \[\d+,\d+ \d+x\d+\]; On \[/);
+    const after = indexV1(doc);
+    const [, fan1, pump1] = bands(doc);
+    assert.equal(fan1!.h, fan0!.h + 200);
+    assert.equal(pump1!.h, pump0!.h, "the band below keeps its height");
+    assert.equal(pump1!.y, pump0!.y + 200);
+    assert.equal(vertexBox(after, resolveVertex(after, "On")).h, on0.h + 200);
+    assert.equal(vertexBox(after, resolveVertex(after, "On/Pump/Run")).y, run0.y + 200, "contents move with the band");
+    // shrinking stops at what the contents need, and says so
+    const small = runSteps(doc, [{ command: "region.set", params: { region: "On/Fan", height: 40 } }]);
+    assert.match(small.results[0]!.text, /its contents need \d+/);
+    const [, fan2, pump2] = bands(doc);
+    const spin = vertexBox(indexV1(doc), resolveVertex(indexV1(doc), "On/Fan/Spin"));
+    assert.ok(fan2!.y + fan2!.h >= spin.y + spin.h, "the band still holds its state");
+    assert.equal(pump2!.h, pump0!.h);
+    assert.equal(pump2!.y, fan2!.y + fan2!.h);
+    assert.deepEqual(checkV1(doc), []);
+    // a region on a sheet of its own has no band
+    runSteps(doc, [{ command: "region.set", params: { region: "On/Fan", own_sheet: true } }]);
+    assert.throws(
+      () => runSteps(doc, [{ command: "region.set", params: { region: "On/Fan", height: 300 } }]),
+      /sheet of its own/,
+    );
+  });
+
+  it("inspect_machine shows bands and notes, flags a note over a state; vertex.move moves a note", async () => {
+    const host = new MemoryHost();
+    await host.open();
+    host.m = { ...host.m!, doc: banded() };
+    const spin = vertexBox(indexV1(host.m.doc), resolveVertex(indexV1(host.m.doc), "On/Fan/Spin"));
+    await callTool(host, "batch", {
+      commands: [
+        { command: "note.add", params: { text: "why it spins\nmore", in: "On/Fan", at: { x: spin.x, y: spin.y } } },
+      ],
+    });
+    const ins = t(await callTool(host, "inspect_machine"));
+    assert.match(ins, /region r\d+ "Fan" {2}band \[\d+,\d+ \d+x\d+\]/);
+    assert.match(ins, /sheets:\n {2}1 "dimmer" region r0: 8 lines, \d+ straight, \d+ jogs, \d+ bends, \d+ crossings/);
+    const note = Object.keys(host.m.doc.diagram!.notes!)[0]!;
+    assert.match(ins, new RegExp(`${note} note in On/Fan {2}\\[[^\\]]+\\] {2}"why it spins" {2}\\(over On/Fan/Spin`));
+    const moved = t(
+      await callTool(host, "batch", {
+        commands: [{ command: "vertex.move", params: { vertex: note, x: 40, y: 640 } }],
+      }),
+    );
+    assert.match(moved, new RegExp(`note ${note} \\[40,640 `));
+    assert.doesNotMatch(t(await callTool(host, "inspect_machine")), /\(over /);
+  });
+});
