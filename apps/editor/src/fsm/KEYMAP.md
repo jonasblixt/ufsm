@@ -15,8 +15,9 @@ an action with the name of a command runs that command (`commands.ts`), the othe
 | Tools | j |  |  | Jump |
 | Tools | a | `!ctrl()` `<Idle>` |  | Add |
 | Tools | e | `!ctrl()` `<Idle>` |  | Edit |
+| Tools | s | `!ctrl()` `<Idle>` |  | Split |
 | Tools | o |  | `openFile()` | (stays) |
-| Tools | s |  | `save()` | (stays) |
+| Tools | s | `ctrl()` | `save()` | (stays) |
 | Tools | S |  | `saveAs()` | (stays) |
 | Tools | n | `ctrl()` `<Idle>` | `newModel()` | (stays) |
 | Tools | n | `!ctrl()` | `toggleSidebar()` | (stays) |
@@ -54,7 +55,7 @@ an action with the name of a command runs that command (`commands.ts`), the othe
 | Add | s |  | `toolState()` `^sPlace` `^sDone` | (stays) |
 | Add | t |  | `toolTransition()` `^sConnect` `^sDone` | (stays) |
 | Add | l |  | `toolStraight()` `^sConnect` `^sDone` | (stays) |
-| Add | r | `singleState()` | `addRegion()` `^sDone` | (stays) |
+| Add | r | `stateOrRegion()` | `addRegion()` `^sDone` | (stays) |
 | Add | r |  | `toolRegion()` `^sPlace` `^sDone` | (stays) |
 | Add | i |  | `toolInitial()` `^sPlace` `^sDone` | (stays) |
 | Add | f |  | `toolFinal()` `^sPlace` `^sDone` | (stays) |
@@ -76,7 +77,15 @@ an action with the name of a command runs that command (`commands.ts`), the othe
 | Edit | n | `singleState()` | `editName()` `^sDone` | (stays) |
 | Edit | t | `singleTransition()` | `editTrigger()` `^sDone` | (stays) |
 | Edit | r | `singleBar()` | `turnBar()` `^sDone` | (stays) |
-| Edit | O | `singleState()` | `toggleOffPage()` `^sDone` | (stays) |
+| Edit | O | `stateOrRegion()` | `toggleOffPage()` `^sDone` | (stays) |
+| Split | signal sDone |  |  | Tools |
+| Split | Esc |  |  | Tools |
+| Direction | v |  |  | Vertical |
+| Direction | h |  |  | Horizontal |
+| Vertical | l |  | `splitRegionLeft()` `^sDone` | (stays) |
+| Vertical | r |  | `splitRegionRight()` `^sDone` | (stays) |
+| Horizontal | u |  | `splitRegionUp()` `^sDone` | (stays) |
+| Horizontal | d |  | `splitRegionDown()` `^sDone` | (stays) |
 
 ## Pointer
 

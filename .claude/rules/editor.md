@@ -42,7 +42,7 @@ apps/editor/            @ufsm/editor: Vite + TypeScript frontend, laid out after
   src/panel/            index.tsx (tab strip), types.ts, fields.tsx (inputs, pickers, lists), properties.tsx, project.tsx,
                         problems.tsx; simpanel.tsx, codepanel.tsx, settingspanel.tsx, widgets.tsx are the other tabs and
                         shared Section/Field
-  src/fsm/              editor.ufsm (the editor's interaction model: regions Keys {Tools, Zoom, Jump, Add, Edit}, Pointer,
+  src/fsm/              editor.ufsm (the editor's interaction model: regions Keys {Tools, Zoom, Jump, Add, Edit, Split}, Pointer,
                         Tool), editor-fsm.ts and KEYMAP.md (both generated and committed: `npm run gen:editor-fsm`; keymap.ts
                         writes the table of every key, a test keeps it fresh), input.ts (DOM events -> machine events)
   src/history.ts        undo/redo: Immer patches; interactive edits preview from their start, commit one step

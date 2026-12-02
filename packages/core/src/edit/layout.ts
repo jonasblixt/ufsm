@@ -30,6 +30,7 @@ import {
   isOffPage,
   isSheet,
   regionBoxes,
+  regionTree,
   routeInfo,
   stateLayout,
   segmentDistance,
@@ -52,15 +53,24 @@ import {
 } from "../format/model";
 import { followOffset, followPolyline, sideLength } from "../diagram/route";
 import { LABEL_FIRST_LINE } from "../diagram/label-layout";
+import {
+  MIN_BAND,
+  edgeLimit,
+  farEdge,
+  nearEdge,
+  reachEdge,
+  setStored,
+  splitAt,
+  splitAxis,
+  type Edge,
+} from "./split-tree";
 
-/** Smallest region band. */
-export const MIN_BAND = 40;
+export { MIN_BAND, type Edge };
 /** Smallest state width and height (a state with entry/exit lines is at least as tall as its header and lines). */
 export const MIN_STATE = 40;
 /** Shortest fork/join bar. */
 export const MIN_BAR = 20;
 
-export type Edge = "left" | "top" | "right" | "bottom";
 /** New absolute positions for some edges of a box. */
 export type EdgeTargets = Partial<Record<Edge, number>>;
 export type EdgeEndName = "from" | "to";
@@ -160,13 +170,6 @@ export function topLevelVertices(index: DocIndex, ids: Iterable<Id>): Id[] {
   return [...set].filter((id) => !ancestors(index, id).some((a) => set.has(a.id)));
 }
 
-/** Boxes of the vertices drawn inside a state's region (none for an off-page region). */
-function contents(index: DocIndex, s: State, k: number): Box[] {
-  const r = s.regions?.[k];
-  if (!r || isOffPage(index, r.id)) return [];
-  return r.states.map((v) => vertexBox(index, v.id));
-}
-
 interface Snapshot {
   points: Point[];
   label: Point | undefined;
@@ -260,9 +263,10 @@ export function moveVertices(doc: UfsmDocument, ids: Iterable<Id>, dx: number, d
 
 /**
  * Drag some edges of a vertex to new absolute positions (snapped). The other edges stay. Contents keep their absolute
- * positions (moving the left or top edge rewrites their relative coordinates), the top edge takes its height from
- * the first region band and the bottom edge gives it to the last one, and transition ends on the vertex keep their
- * absolute attach points where the side still reaches.
+ * positions (moving the left or top edge rewrites their relative coordinates), the regions that reach a moved edge
+ * take the difference (the top edge's comes from the first row, the bottom edge's goes to the last one, likewise left
+ * and right with columns), and transition ends on the vertex keep their absolute attach points where the side still
+ * reaches.
  */
 export function resizeVertex(doc: UfsmDocument, id: Id, targets: EdgeTargets): void {
   const index = indexV1(doc);
@@ -274,9 +278,7 @@ export function resizeVertex(doc: UfsmDocument, id: Id, targets: EdgeTargets): v
   const s = v.kind === "state" ? v : undefined;
   const header = s ? HEADER_H + actionBlockHeight(index, s) : 0;
   const regions = s?.regions ?? [];
-  const bands = s ? regionBoxes(index, s) : [];
-  const fixed = (k: number): number | undefined => index.doc.diagram?.regions[regions[k]!.id]?.h;
-  const all = s ? regions.flatMap((_, k) => contents(index, s, k)) : [];
+  const tree = s ? regionTree(index, s) : undefined;
   const minSide = s ? MIN_STATE : MIN_BAR;
   const want = (e: Edge): number | undefined =>
     allowed.has(e) && targets[e] !== undefined ? snap(targets[e]) : undefined;
@@ -289,27 +291,20 @@ export function resizeVertex(doc: UfsmDocument, id: Id, targets: EdgeTargets): v
     right = want("right"),
     top = want("top"),
     bottom = want("bottom");
-  if (left !== undefined) x0 = fit(left, lim.x0, Math.min(x1 - minSide, ...all.map((c) => c.x)), b.x);
-  if (right !== undefined) x1 = fit(right, Math.max(x0 + minSide, ...all.map((c) => c.x + c.w)), lim.x1, b.x + b.w);
-  const last = regions.length - 1;
+  // the regions that reach a moved edge keep their contents and a minimum size; the others stay as they are
+  if (left !== undefined)
+    x0 = fit(left, lim.x0, Math.min(x1 - minSide, tree ? edgeLimit(index, tree, "left") : Infinity), b.x);
+  if (right !== undefined)
+    x1 = fit(right, Math.max(x0 + minSide, tree ? edgeLimit(index, tree, "right") : -Infinity), lim.x1, b.x + b.w);
   if (top !== undefined) {
-    let hi: number;
-    if (regions.length === 0) hi = y1 - Math.max(minSide, header);
-    else {
-      // the first band's bottom stays where it is; its top moves with the state's top
-      const h0 = fixed(0);
-      const bandBottom = h0 !== undefined ? b.y + header + h0 : bands[0]!.box.y + bands[0]!.box.h;
-      hi = Math.min(bandBottom - header - MIN_BAND, ...contents(index, s!, 0).map((c) => c.y - header));
-    }
+    // the regions start below the header and the action block, which move with the top
+    const hi = tree ? edgeLimit(index, tree, "top") - header : y1 - Math.max(minSide, header);
     y0 = fit(top, lim.y0, hi, b.y);
   }
-  // top of the last band after the top edge moved (later bands do not move: the first band absorbs it)
-  const lastTop = last < 0 ? 0 : last === 0 ? y0 + header : bands[last]!.box.y;
   if (bottom !== undefined) {
-    const lo =
-      last < 0
-        ? y0 + Math.max(minSide, header)
-        : Math.max(lastTop + MIN_BAND, ...contents(index, s!, last).map((c) => c.y + c.h));
+    const lo = tree
+      ? Math.max(y0 + header + MIN_BAND, edgeLimit(index, tree, "bottom"))
+      : y0 + Math.max(minSide, header);
     y1 = fit(bottom, lo, lim.y1, b.y + b.h);
   }
   const dl = x0 - b.x,
@@ -334,10 +329,12 @@ export function resizeVertex(doc: UfsmDocument, id: Id, targets: EdgeTargets): v
         }
         shiftRegionAnnotations(doc, new Set(regions.filter((r) => !isOffPage(index, r.id)).map((r) => r.id)), -dl, -dt);
       }
-      const h0 = regions.length ? fixed(0) : undefined;
-      if (dt !== 0 && h0 !== undefined) regionLayoutOf(doc, regions[0]!.id).h = h0 - dt;
-      if (y1 !== b.y + b.h && last >= 0 && fixed(last) !== undefined)
-        regionLayoutOf(doc, regions[last]!.id).h = y1 - lastTop;
+      if (tree) {
+        if (dl !== 0) reachEdge(doc, tree, "left", x0);
+        if (dt !== 0) reachEdge(doc, tree, "top", y0 + header);
+        if (x1 !== b.x + b.w) reachEdge(doc, tree, "right", x1);
+        if (y1 !== b.y + b.h) reachEdge(doc, tree, "bottom", y1);
+      }
     }
     if (dl === 0 && dt === 0) return;
     keepArrowEnds(doc, id, dl, dt, x1 - x0, y1 - y0);
@@ -356,24 +353,40 @@ export function resizeVertex(doc: UfsmDocument, id: Id, targets: EdgeTargets): v
 }
 
 /**
- * Move the separator below region band `k` of a state to absolute height `y` (snapped). Band k takes the difference
- * from band k+1, so the state keeps its size; both keep their contents and a minimum height.
+ * Move a divider between a state's regions to absolute position `pos` on its axis (snapped): the one after item `k`
+ * of the split at `path` (item indexes from the root of the state's split; empty: the root, see regionDividers). The
+ * item before it takes the difference from the item after it, so the state keeps its size; the regions on both sides
+ * keep their contents and a minimum size.
  */
-export function moveRegionSplit(doc: UfsmDocument, stateId: Id, k: number, y: number): void {
+export function moveDivider(doc: UfsmDocument, stateId: Id, path: readonly number[], k: number, pos: number): void {
   const index = indexV1(doc);
   const s = index.vertices.get(stateId)?.vertex;
-  if (s?.kind !== "state" || !s.regions || k < 0 || k >= s.regions.length - 1) return;
-  const bands = regionBoxes(index, s);
-  const a = bands[k]!.box,
-    b = bands[k + 1]!.box;
-  const cur = a.y + a.h;
-  const lo = Math.max(a.y + MIN_BAND, ...contents(index, s, k).map((c) => c.y + c.h));
-  const hi = Math.min(b.y + b.h - MIN_BAND, ...contents(index, s, k + 1).map((c) => c.y));
-  const sep = fit(snap(y), lo, hi, cur);
+  if (s?.kind !== "state") return;
+  const node = splitAt(regionTree(index, s), path);
+  const a = node?.items[k],
+    b = node?.items[k + 1];
+  if (!node || !a || !b || k < 0) return;
+  const axis = splitAxis(node.dir);
+  const start = a.box[axis];
+  const cur = start + (axis === "x" ? a.box.w : a.box.h);
+  const lo = edgeLimit(index, a, farEdge(node.dir));
+  const hi = edgeLimit(index, b, nearEdge(node.dir));
+  const sep = fit(snap(pos), lo, hi, cur);
   if (sep === cur) return;
-  regionLayoutOf(doc, s.regions[k]!.id).h = sep - a.y;
-  const next = s.regions[k + 1]!;
-  if (index.doc.diagram?.regions[next.id]?.h !== undefined) regionLayoutOf(doc, next.id).h = b.y + b.h - sep;
+  diagramOf(doc);
+  setStored(doc, node.dir, a, sep - start);
+  if (b.stored !== undefined)
+    setStored(doc, node.dir, b, Math.max(b.box[axis] + (axis === "x" ? b.box.w : b.box.h) - sep, 0));
+  reachEdge(doc, a, farEdge(node.dir), sep);
+  reachEdge(doc, b, nearEdge(node.dir), sep);
+}
+
+/**
+ * Move the separator below row `k` of a state whose regions are stacked (or of the root of its split) to absolute
+ * height `y`; see moveDivider.
+ */
+export function moveRegionSplit(doc: UfsmDocument, stateId: Id, k: number, y: number): void {
+  moveDivider(doc, stateId, [], k, y);
 }
 
 /**
@@ -396,20 +409,14 @@ function applyActionsHeight(doc: UfsmDocument, stateId: Id, want: number | undef
     want === undefined
       ? block.auto
       : clamp(ACTION_PAD + ACTION_LINE_H * Math.round((want - ACTION_PAD) / ACTION_LINE_H), ACTION_MIN_H, block.auto);
-  const bands = regionBoxes(index, s);
-  const first = bands[0];
-  if (first && h > cur) {
-    const hi = Math.min(first.box.y + first.box.h - MIN_BAND, ...contents(index, s, 0).map((c) => c.y)) - top;
-    h = Math.max(Math.min(h, lines(hi)), cur);
-  }
+  const tree = regionTree(index, s);
+  if (tree && h > cur) h = Math.max(Math.min(h, lines(edgeLimit(index, tree, "top") - top)), cur);
   const l = layoutOf(doc, index, s.id);
   if (h >= block.auto) delete l.actionsHeight;
   else l.actionsHeight = h;
   if (h === cur) return;
-  // the first band's bottom stays: a band with a stored height gives or takes the difference
-  if (first && index.doc.diagram?.regions[first.region.id]?.h !== undefined) {
-    regionLayoutOf(doc, first.region.id).h = Math.max(first.box.h - (h - cur), 0);
-  }
+  // what lies below the first row stays: a row with a stored height gives or takes the difference
+  if (tree) reachEdge(doc, tree, "top", top + h);
 }
 
 /** Drag the bottom line of a state's action block to absolute height `y`: whole lines, see applyActionsHeight. */
@@ -630,10 +637,11 @@ export function setOffPage(doc: UfsmDocument, regionId: Id, offPage: boolean): v
   const info = index.regions.get(regionId);
   if (!info?.owner || (index.doc.diagram?.regions[regionId]?.offPage === true) === offPage) return;
   const band = regionBoxes(index, info.owner).find((b) => b.region.id === regionId)!.box;
-  // inline coordinates are relative to the owner's corner, a sheet's to its origin; a band spans the owner's width,
-  // so only y changes
-  const dy = band.y - vertexBox(index, info.owner.id).y;
-  const sx = 0,
+  // inline coordinates are relative to the owner's corner, a sheet's to its origin
+  const ob = vertexBox(index, info.owner.id);
+  const dx = band.x - ob.x,
+    dy = band.y - ob.y;
+  const sx = offPage ? -dx : dx,
     sy = offPage ? -dy : dy;
   const l = regionLayoutOf(doc, regionId);
   if (offPage) l.offPage = true;

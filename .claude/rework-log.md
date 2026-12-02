@@ -843,3 +843,32 @@ Measured over the 21 valid legacy models (864 KB):
   from a stream of their own (20% of timers), leaving the earlier corpus as it was. test_timers_app.ufsm + trace,
   hand-derived from semantics.md; Properties › Timers has "set by the application" as the unit list's last choice
   (browser check, 489 passed).
+- 2026-12-02 M-SPLIT, regions side by side: `diagram.states[id].split` is a tree of `rows` and `cols` (strictly
+  alternating, two items at least) over the state's region ids; an item's size along its split is the region's `h`/`w`
+  or a nested split's own, an item without one fills the rest; no split means rows in document order and the writer
+  leaves the default out. Geometry reads the tree (`regionTree`, `regionBoxes`, `regionDividers`; a split that does not
+  name every inline region once is drawn stacked and reported as `split-regions`). Edits in `edit/split-tree.ts`: when
+  an edge moves, the items reaching it take the difference (`reachEdge` works in absolute positions, because stored
+  sizes of converted files need not add up to the state); `followRegions` needs the places from before the change
+  (`regionPlaces`), a DocIndex is no snapshot. `splitRegion`/`addRegion {side}` put the new region right after the one
+  split in `machine`, so the tree read top-down, left to right is document order (not a checked rule yet: Jonas decides
+  after trying it). Editor: Add › Region Below (A R) and Region to the Right (no key), the region tool splits the
+  region under the pointer, vertical dividers drag like the horizontal ones. Agent: `region.add {side, beside}`,
+  `region.set {width}`. `test/split.test.ts` (19 tests, one of random edits checking that cells tile the state, contents
+  stay inside and files round-trip). Not run: the browser check (no Playwright on this machine) and the real UI. The
+  test "keeps the committed v1 conversions in sync" fails on an uncommitted edit of examples/dhcpclient.ufsm (t8's guard
+  lost its `not`), which is not part of this work.
+- 2026-12-02 M-SPLIT second round (Jonas, after looking at poetato's system.ufsm): Add region and Split region are now
+  two commands. Core: `RegionSide` has `above` and `left` (the new region comes first in its split and before its
+  anchor in `machine`; the anchor's contents follow through `followRegions`); `splitRegion` inserts the new region at
+  half the cell and then gives the old region `whole - half` with `setRegionSize`, which stops at what its contents
+  need, so the state grows only by what is missing. Editor: a region id can be the selection (`ws.singleRegion()`; the
+  session keeps ids of regions that have an owner; `regionIn` in canvas/pointer.ts turns the second click into the
+  region; handles.ts maps a selected region to its state for handles and the move grip; render.ts outlines the cell;
+  Esc steps back to the state; Properties and the status line show the region). The region tool only adds a region
+  below the clicked state again (`regionSide` is gone). editor.ufsm: composite state Split {Direction, Vertical,
+  Horizontal} after `s [!ctrl(), <Idle>]`, guard `stateOrRegion` on `a r` and `e O`, save only with Ctrl; written by
+  a script through the agent commands (`transition.set` grew Tools and Add by 10: set back with `vertex.resize`), its
+  three long lines pinned by hand as the others on that sheet. tests/traces/editor.json: the split keys step by step,
+  derived by hand. Not run: the browser check (its `s` for save is now `Control+s`, and it has new checks for
+  `s v r`, `s h u` and Esc that have never run) and the real UI.

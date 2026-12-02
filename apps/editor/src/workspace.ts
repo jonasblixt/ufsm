@@ -13,7 +13,7 @@
  *   shell      the panels only (settings, a panel tab), and the canvas (a theme)
  *   active     another machine is shown (or none): everything
  */
-import type { LoadedModel, UfsmDocument, Vertex } from "@ufsm/core";
+import type { LoadedModel, Region, State, UfsmDocument, Vertex } from "@ufsm/core";
 import type { Fragment } from "@ufsm/core/edit";
 import { DocSession } from "./session";
 
@@ -103,6 +103,14 @@ export class Workspace {
     const d = this.active;
     if (!d || d.selection.size !== 1) return undefined;
     return d.index.vertices.get(d.selection.values().next().value!)?.vertex;
+  }
+
+  /** The selected region with its state, when exactly one thing is selected and it is a state's region. */
+  singleRegion(): { region: Region; owner: State } | undefined {
+    const d = this.active;
+    if (!d || d.selection.size !== 1) return undefined;
+    const info = d.index.regions.get(d.selection.values().next().value!);
+    return info?.owner ? { region: info.region, owner: info.owner } : undefined;
   }
 
   /** The selected transition when exactly one thing is selected and it is a transition. */

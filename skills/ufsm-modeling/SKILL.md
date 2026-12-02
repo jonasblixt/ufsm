@@ -82,8 +82,11 @@ sheet is not done. Read `style-guide.md` (skill_reference `{"file": "style-guide
   leave the state. `timer.add` adds a timer that starts on entry and sends its event: `after` or `every` a number
   with `unit`, or `"app"` when the application sets the time (no unit). `delete` removes elements with their
   contents.
-- `region.set` names a region, puts it on a sheet of its own (`own_sheet`) or sets the height of its band among
-  orthogonal regions (`height`). `vertex.move` and `vertex.resize` place states and pseudo states; `vertex.move` also
+- `region.set` names a region, puts it on a sheet of its own (`own_sheet`) or sets the size of its band among
+  orthogonal regions (`height`, `width`). `region.add` stacks regions by default; `"side"` (`below`, `above`, `right`, `left`) puts the new one
+  along that edge of the state, next to all the others, and `"beside": "<region>"` splits that one region instead
+  (the new one takes its half on that side), which lets wide, low regions share a row instead of making the state
+  tall. `vertex.move` and `vertex.resize` place states and pseudo states; `vertex.move` also
   moves a note or frame by its id.
 
 A composite state with two orthogonal regions, history in one of them, a timer and an internal transition (a

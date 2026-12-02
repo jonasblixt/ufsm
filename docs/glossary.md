@@ -19,7 +19,9 @@ normatively, the definition there wins.
 | `DocIndex` | Maps from ids to vertices, regions, transitions, declarations, timers, built from a document by `indexV1`; every query takes one | `model/doc-index.ts` |
 | sheet | What the canvas shows at one time: the root region or an off-page region, drawn on one paper with a frame and title block. (Never "page" in code.) | `diagram/sheet.ts` |
 | off-page region | A region drawn on a sheet of its own; its state shows a marker naming the sheet | [format-v1.md](format-v1.md#sheets-and-origins) |
-| band | The strip of a state a region is drawn in, below the header and the action block | [format-v1.md](format-v1.md#state-bands) |
+| band | The part of a state a region is drawn in, below the header and the action block: a strip across the state when the regions are stacked, a cell of the state's split otherwise | [format-v1.md](format-v1.md#state-bands) |
+| split | How a state's regions are arranged when not simply stacked: a tree of `rows` (top-down) and `cols` (side by side) in `diagram.states[id].split`. Drawing only; the order of the regions in the machine is what the semantics use | [format-v1.md](format-v1.md#regions-side-by-side-split) |
+| divider | The dashed line between two neighbouring items of a split; dragging it gives one what it takes from the other | `diagram/geometry.ts` (`regionDividers`), `edit/layout.ts` (`moveDivider`) |
 | action block | The lines under a state's name: entry and exit actions, timers, internal transitions, laid out in core on a 7-unit character cell | `diagram/action-block.ts` |
 | hidden marker | The marker on an action block's bottom line that counts the lines a smaller block hides; a click shows them all again | `diagram/action-block.ts` (`hiddenMarker`) |
 | free route | A transition drawn as the stored polyline (`from`, `via`, `to`) | [format-v1.md](format-v1.md#transition-routes) |

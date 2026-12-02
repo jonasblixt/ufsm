@@ -36,6 +36,9 @@ import {
   NEW_BAR_LENGTH,
   PSEUDO_SIZE,
   addRegion,
+  splitRegion,
+  REGION_SIDES,
+  type RegionSide,
   addTransition,
   addVertex,
   cannotAdd,
@@ -81,7 +84,7 @@ import {
   timerNameProblem,
 } from "../edit/props";
 import { addNote, annotationBounds, moveSelection } from "../edit/annotations";
-import { growToFit, setBandHeight } from "../edit/fit";
+import { growToFit, setRegionSize } from "../edit/fit";
 import { layoutRegion } from "../edit/auto-layout";
 import { CODE_TARGETS, type CodeTarget } from "../format/options";
 import { C_TARGET_KEYS } from "../backends/c";
@@ -417,11 +420,26 @@ const pseudoAdd = command({
 const regionAdd = command({
   id: "region.add",
   label: "Add region",
-  doc: "Add a region at the bottom of a state (a second one makes the state orthogonal). The state grows. Returns its id.",
-  params: Type.Object({ state: Ref("the state"), name: opt(Type.String()) }, closed),
+  doc: "Add a region to a state (a second one makes the state orthogonal). side says where: below (the default, regions stacked top to bottom), above, right or left (side by side). Without beside the region is a row or column along that edge of the state, next to everything the state has, and the state grows. With beside (one of the state's regions) that region is split: the new one takes the half of its cell on that side, and the state grows only by what the region's contents do not leave. In document order the new region comes after what it is added to (below, right) or before it (above, left). Returns its id.",
+  params: Type.Object(
+    {
+      state: Ref("the state"),
+      name: opt(Type.String()),
+      side: opt(Type.Enum([...REGION_SIDES])),
+      beside: opt(Ref("a region of the state to split")),
+    },
+    closed,
+  ),
   run(ctx, p) {
     const s = resolveState(indexV1(ctx.doc), r(ctx, p.state));
-    const id = addRegion(ctx.doc, s.id, p.name !== undefined ? { name: p.name } : {})!;
+    const opts = { ...(p.name !== undefined ? { name: p.name } : {}), side: (p.side ?? "below") as RegionSide };
+    let id: Id;
+    if (p.beside !== undefined) {
+      const found = resolveRegion(indexV1(ctx.doc), r(ctx, p.beside));
+      if (!("region" in found) || !s.regions?.some((x) => x.id === found.region.id))
+        throw new AgentError(`'${p.beside}' is not a region of ${vertexPath(indexV1(ctx.doc), s.id)}`);
+      id = splitRegion(ctx.doc, found.region.id, opts)!;
+    } else id = addRegion(ctx.doc, s.id, opts)!;
     makeRoom(ctx.doc, s.id);
     return { id, text: `region ${regionPath(indexV1(ctx.doc), id)} (${id})` };
   },
@@ -743,13 +761,14 @@ const timerAdd = command({
 const regionSet = command({
   id: "region.set",
   label: "Change region",
-  doc: "Name a region, or draw it on a sheet of its own (own_sheet: true) so a crowded composite state stays readable, or back inline. height sets the height of a region's band inside its state (orthogonal regions are bands stacked top to bottom): the state grows or shrinks by the difference and the bands below move with their contents; a band never gets smaller than its contents need.",
+  doc: "Name a region, or draw it on a sheet of its own (own_sheet: true) so a crowded composite state stays readable, or back inline. height and width set the size of a region's band inside its state (orthogonal regions are stacked top to bottom, or side by side where region.add put them to the right): the state grows or shrinks by the difference and what lies below or right of the band moves with its contents; a band never gets smaller than its contents need, and regions beside it reach as far as it does.",
   params: Type.Object(
     {
       region: Ref("region id, or a state with one region"),
       name: opt(Type.String()),
       own_sheet: opt(Type.Boolean()),
       height: opt(Size("the band's height", MIN_BAND)),
+      width: opt(Size("the band's width", MIN_BAND)),
     },
     closed,
   ),
@@ -765,7 +784,7 @@ const regionSet = command({
       setOffPage(doc, id, p.own_sheet);
     }
     let band = "";
-    if (p.height !== undefined) {
+    if (p.height !== undefined || p.width !== undefined) {
       const index = indexV1(doc);
       const owner = index.regions.get(id)?.owner;
       if (!owner || isOffPage(index, id))
@@ -773,11 +792,19 @@ const regionSet = command({
           `${regionPath(index, id)} is drawn on a sheet of its own: it has no band to size (only a region drawn inside its state has one)`,
         );
       const k = owner.regions!.findIndex((x) => x.id === id);
-      const got = setBandHeight(doc, owner.id, k, p.height);
+      const notes: string[] = [];
+      if (p.width !== undefined) {
+        const got = setRegionSize(doc, id, "x", p.width);
+        if (got > p.width) notes.push(`its contents need a width of ${got}`);
+      }
+      if (p.height !== undefined) {
+        const got = setRegionSize(doc, id, "y", p.height);
+        if (got > p.height) notes.push(`its contents need ${got}`);
+      }
       makeRoom(doc, owner.id);
       const after = indexV1(doc);
       const b = regionBoxes(after, after.vertices.get(owner.id)!.vertex as State)[k]!.box;
-      band = ` band [${b.x},${b.y} ${b.w}x${b.h}]${got > p.height ? ` (its contents need ${got})` : ""}; ${vertexPath(after, owner.id)} ${box(after, owner.id)}`;
+      band = ` band [${b.x},${b.y} ${b.w}x${b.h}]${notes.length ? ` (${notes.join("; ")})` : ""}; ${vertexPath(after, owner.id)} ${box(after, owner.id)}`;
     }
     return { id, text: `region ${regionPath(indexV1(doc), id)} (${id})${band}` };
   },

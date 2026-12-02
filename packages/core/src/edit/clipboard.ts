@@ -14,6 +14,7 @@ import { edgeOrigin, regionOrigin, vertexBox, type Box, type Point } from "../di
 import { annotationBox, annotationKind, arrowEndPoint, arrowPoints, noteRefs } from "../diagram/annotations";
 import { regionArea } from "./create";
 import { DECL_PREFIX, ID_PREFIX, IdAllocator } from "../format/ids";
+import type { Split } from "../format/model";
 import type {
   Action,
   ArrowEnd,
@@ -66,6 +67,23 @@ export interface Fragment {
 }
 
 const clone = <T>(v: T): T => JSON.parse(JSON.stringify(v)) as T;
+
+/** A split with its region ids replaced through `map`; undefined when it names a region the map does not have. */
+function renameSplit(split: Split, map: ReadonlyMap<Id, Id>): Split | undefined {
+  let ok = true;
+  const rename = (node: Split): Split => {
+    const items = ("rows" in node ? node.rows : node.cols).map((item) => {
+      if (typeof item !== "string") return rename(item);
+      const n = map.get(item);
+      if (n === undefined) ok = false;
+      return n ?? item;
+    });
+    const { rows: _r, cols: _c, ...size } = node as { rows?: unknown; cols?: unknown; w?: number; h?: number };
+    return ("rows" in node ? { rows: items, ...size } : { cols: items, ...size }) as Split;
+  };
+  const out = rename(split);
+  return ok ? out : undefined;
+}
 
 function actionsDecls(list: Action[] | undefined, out: Set<Id>): void {
   for (const a of list ?? []) out.add("call" in a ? a.call : a.emit);
@@ -386,7 +404,12 @@ export function pasteFragment(
   for (const [id, l] of Object.entries(frag.diagram.states)) {
     const n = map.get(id);
     if (!n) continue;
-    dia.states[n] = topIds.has(id) ? { ...clone(l), x: l.x + dx, y: l.y + dy } : clone(l);
+    const copy = topIds.has(id) ? { ...clone(l), x: l.x + dx, y: l.y + dy } : clone(l);
+    // the split names the state's regions, which have new ids
+    const renamed = copy.split && renameSplit(copy.split, map);
+    if (renamed) copy.split = renamed;
+    else delete copy.split;
+    dia.states[n] = copy;
   }
   for (const [id, l] of Object.entries(frag.diagram.regions)) {
     const n = map.get(id);

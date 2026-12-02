@@ -733,10 +733,10 @@ check(
   JSON.stringify([nd.machine.root.states, await newTabs()]),
 );
 if (shots) await page.screenshot({ path: `${shots}/new.png` });
-const [dln] = await Promise.all([page.waitForEvent("download"), page.keyboard.press("s")]);
+const [dln] = await Promise.all([page.waitForEvent("download"), page.keyboard.press("Control+s")]);
 const savedNew = JSON.parse(readFileSync(await dln.path(), "utf8"));
 check(
-  "S saves it (the browser build downloads untitled3.ufsm) and it is clean again",
+  "Ctrl+S saves it (the browser build downloads untitled3.ufsm) and it is clean again",
   dln.suggestedFilename() === "untitled3.ufsm" &&
     savedNew.name === "untitled3" &&
     savedNew.machine.root.states.length === 1 &&
@@ -1064,6 +1064,36 @@ await page.click(".panel-body .add >> text=Add region");
 check("Properties › Add region adds another", (await regionsOf("s5")) === 2);
 await page.click(".panel-body .remove");
 check("the × next to a region deletes it", (await regionsOf("s5")) === 1);
+// splitting: s, the direction, the side; the new region is selected, Esc goes back to its state
+await page.keyboard.press("s");
+check("s starts the split mode", /split region left or right/.test(await U("status")), await U("status"));
+await page.keyboard.press("v");
+await page.keyboard.press("r");
+{
+  const s5v = verticesOf(await J()).find((v) => v.id === "s5");
+  const sel = await U("selectedIds");
+  check(
+    "s v r splits the selected state's only region; the new region comes after it and is selected",
+    s5v.regions.length === 2 && sel.length === 1 && sel[0] === s5v.regions[1].id,
+    JSON.stringify([s5v.regions, sel]),
+  );
+  check("the Properties tab shows the region", (await $text(".pheader .kind")) === "Region");
+  await page.keyboard.press("s");
+  await page.keyboard.press("h");
+  await page.keyboard.press("u");
+  const after = verticesOf(await J()).find((v) => v.id === "s5");
+  check(
+    "s h u splits the selected region upwards: the new one comes before it",
+    after.regions.length === 3 && after.regions[2].id === s5v.regions[1].id,
+    JSON.stringify(after.regions),
+  );
+  await page.keyboard.press("Escape");
+  check("Esc goes from the region to its state", (await U("selectedIds")).join() === "s5");
+  await U("undo");
+  await U("undo");
+  await U("select", ["s5"]);
+  check("both splits are undone", (await regionsOf("s5")) === 1);
+}
 await page.click('.tool[data-tool="region"]');
 await page.mouse.click(...(await center(s1)));
 check(

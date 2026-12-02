@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
 import { indexV1, loadModel, parseV1, type LoadedModel } from "@ufsm/core";
 import { deleteElements, moveVertices } from "@ufsm/core/edit";
 import { edgeGeometry, estimateLabelWidth, transitionLabelBox, vertexBox } from "@ufsm/core/diagram";
-import { gripAt } from "../src/handles";
+import { gripAt, handlesFor } from "../src/handles";
 import { arrowTargetAt, boxSelect, hitAnnotation, hitTest, hitTransition, sheetBounds } from "../src/hit";
 import { Workspace, type Change } from "../src/workspace";
 
@@ -104,6 +104,24 @@ describe("editor workspace", () => {
     d.preview((x) => void moveVertices(x, [id], 40, 0, id));
     d.cancel();
     assert.equal(vertexBox(d.index, id).x, x0, "a cancelled edit leaves nothing");
+  });
+
+  it("a state's region can be the selection; it goes when the region does", () => {
+    const ws = new Workspace();
+    ws.activate(ws.open(load("tests/models/test_priority_orthogonal.ufsm"), "orthogonal.ufsm", undefined));
+    const d = ws.active!;
+    const owner = [...d.index.regions.values()].find((r) => r.owner && (r.owner.regions?.length ?? 0) > 1)!.owner!;
+    const region = owner.regions![0]!;
+    assert.equal(ws.singleRegion(), undefined);
+    ws.select([region.id]);
+    assert.equal(ws.singleRegion()?.region.id, region.id);
+    assert.equal(ws.singleRegion()?.owner.id, owner.id);
+    assert.equal(ws.single(), undefined, "a region is not a vertex");
+    ws.select([d.index.doc.machine.root.id]);
+    assert.equal(ws.singleRegion(), undefined, "the root region is never selected");
+    ws.select([region.id]);
+    ws.edit((x) => void deleteElements(x, [region.id]));
+    assert.deepEqual([...ws.active!.selection], []);
   });
 
   it("keeps a status message until the next press", () => {
@@ -201,5 +219,10 @@ describe("hit testing (no DOM)", () => {
     assert.equal(under(150, 300)?.id, "s2");
     // an arrow pointed inside it attaches to the frame, not to P
     assert.equal(arrowTargetAt(index, sheet, 220, 340, 6), "g1");
+    // with nothing selected a press inside P's region grabs nothing; with P's region selected it moves P
+    assert.equal(grip(220, 340, []), undefined);
+    assert.deepEqual(grip(220, 340, ["r1"]), { kind: "move", id: "s1" });
+    // a selected region shows its state's handles
+    assert.deepEqual(handlesFor(index, sheet, new Set(["r1"])), handlesFor(index, sheet, new Set(["s1"])));
   });
 });

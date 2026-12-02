@@ -356,7 +356,26 @@ tested behaviour (unit tests, traces of the editor model, headless browser check
       or frame takes the region under its top-left corner (vertices still do not); a frame does not move its contents (lasso them);
       a note's `{id}` is not clickable on the canvas (Properties › Refers to jumps); `{id}` only completes by hand (a
       picker?); arrows have no bend points; print/export will need the note color in the light print palette
-
+- [x] M-SPLIT Regions side by side (decisions log 2026-12-02): `split` on a state in format v1 (a tree of `rows` and
+      `cols`, sizes on the items; schema, reader, canonical writer, design rule `split-regions`), geometry over the tree
+      (`regionTree`, `regionBoxes`, `regionDividers`), edits (`splitRegion`, `addRegion {side}`, `moveDivider`, resize,
+      action block, delete with collapsing, copy/paste, off-page, `growRegion`/`setRegionSize`, make room), automatic
+      layout sizes a composite by its tree, editor (vertical dividers, a drag where two dividers meet moves both), agent commands (`region.add
+      {side, beside}`, `region.set {width}`), docs, `test/split.test.ts` (2026-12-02)
+- [x] M-SPLIT second round (Jonas 2026-12-02, decisions log): a state's region can be selected (second click inside
+      the selected state; outline, Esc back to the state, Delete, Properties, `e O`, status line); Add › Region Below /
+      Above / to the Left / to the Right act on the state, Split Region Left / Right / Up / Down on the selected region
+      (`s v l`, `s v r`, `s h u`, `s h d`; state Split in editor.ufsm, plain `s` no longer saves); core sides
+      `above` and `left`, a split halves the region (2026-12-02)
+- [ ] M-SPLIT follow-ups: Jonas to try it in `npm run dev` and then decide whether "the tree read top-down, left to
+      right is document order" becomes a checked rule (it holds by construction today); the browser check was not run
+      (no Playwright on the machine used: its new checks for selecting and splitting a region have never run) and has
+      no checks for dragging a vertical divider; no command for the level between a state and one region (a column
+      beside two of three rows: select several regions and split the group?); regions are not listed in the explorer
+      tree and Problems › jump still selects a region's state; keys for Region Above / Left / Right; rearranging existing regions (move one beside another: skipped on
+      purpose for the first version); Properties › Add region only adds below; the automatic layout keeps the tree it
+      finds (it could put regions side by side itself to fit the paper); `sizeLeaf` in auto-layout (a state whose regions are all off-page) still sizes them
+      as a stack
 ### Phase V — verifier (decisions log 2026-10-11)
 - [ ] V1 Outer search in core (`analysis/` or similar; boundaries test updated): configuration + history graph over the
       flat-table or IR runner with a branching guard oracle; inner per-macrostep search for livelock and queue size; state

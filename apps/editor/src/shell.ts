@@ -259,6 +259,17 @@ export function createShell(app: App): Shell {
           .join(" · ") + " selected"
       );
     }
+    const picked = ws.singleRegion();
+    if (picked) {
+      const { region, owner } = picked;
+      const n = region.states.length;
+      return [
+        `region ${region.name || "(unnamed)"} of ${owner.name || "(unnamed)"}`,
+        `${n} ${n === 1 ? "vertex" : "vertices"}`,
+        region.id,
+        "s splits it · Esc selects the state",
+      ].join(" · ");
+    }
     if (nSel === 1 && !v) {
       const t = index.transitions.get(d.selection.values().next().value!);
       const loc = t && locate(index, t.id);

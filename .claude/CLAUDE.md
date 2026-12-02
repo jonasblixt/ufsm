@@ -116,6 +116,9 @@ The full list is in docs/architecture.md and docs/contributing.md; these are the
   `regions` are top-down (v0 stores them bottom-up: `v0.regionsTopDown()`).
 - Coordinates are relative (to the owning state, or the sheet origin for the root and off-page regions; `via`/`label`
   to the innermost region containing both ends): use `diagram/geometry.ts` for absolute positions, never re-derive.
+- A state's regions are stacked top-down unless `diagram.states[id].split` arranges them (a tree of `rows` and `cols`;
+  drawing only, the order in `machine` is what the semantics use). Never assume a region spans its state's width or
+  that the next region lies below: use `regionBoxes`/`regionTree`/`regionDividers`.
 - Transitions: free routes store a polyline, S routes (`"route": "s"`) only what was pinned; new transitions use S. An
   initial state is never a target in the editor. Triggers: `on` | `auto: true` | `completion: true`.
 - A state's `internal` list (static reactions, drawn in the action block) and `timers` list (`after|every`, `unit`,

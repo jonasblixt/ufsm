@@ -134,10 +134,44 @@ const defs = {
       h: num(),
       orientation: opt(Type.Enum(["horizontal", "vertical"])),
       actionsHeight: opt(num()),
+      split: opt(ref("split")),
     },
     closed,
   ),
-  regionLayout: Type.Object({ h: opt(num()), offPage: opt(ref("flag")) }, closed),
+  splitRows: Type.Object(
+    {
+      rows: Type.Array(Type.Union([ref("id"), ref("splitCols")]), {
+        minItems: 2,
+        errorMessage: { minItems: "a split has at least two items" },
+      }),
+      w: opt(num()),
+    },
+    {
+      ...closed,
+      description:
+        "Items stacked top-down: region ids and cols splits. A region's height is diagram.regions[id].h; w is this split's width inside a cols split.",
+    },
+  ),
+  splitCols: Type.Object(
+    {
+      cols: Type.Array(Type.Union([ref("id"), ref("splitRows")]), {
+        minItems: 2,
+        errorMessage: { minItems: "a split has at least two items" },
+      }),
+      h: opt(num()),
+    },
+    {
+      ...closed,
+      description:
+        "Items side by side, left to right: region ids and rows splits. A region's width is diagram.regions[id].w; h is this split's height inside a rows split.",
+    },
+  ),
+  split: Type.Union([ref("splitRows"), ref("splitCols")], {
+    description:
+      "How a state's regions are arranged: a tree of rows and cols splits naming every region of the state once. Absent: stacked top-down in document order.",
+    errorMessage: "expected exactly one of 'rows' or 'cols'",
+  }),
+  regionLayout: Type.Object({ h: opt(num()), w: opt(num()), offPage: opt(ref("flag")) }, closed),
   edgeEnd: Type.Object({ side: Type.Enum(["left", "right", "top", "bottom"]), offset: num() }, closed),
   labelLayout: Type.Object({ x: num(), y: num(), w: num() }, closed),
   point: Type.Tuple([num(), num()], { errorMessage: "expected [x, y]" }),
@@ -366,6 +400,8 @@ const agree: {
   transition: true,
   machine: true,
   stateLayout: true,
+  splitRows: true,
+  splitCols: true,
   regionLayout: true,
   edgeEnd: true,
   labelLayout: true,
@@ -398,6 +434,8 @@ interface Checked {
   transition: ["transition", M.Transition];
   machine: ["machine", M.Machine];
   stateLayout: ["stateLayout", M.StateLayout];
+  splitRows: ["splitRows", M.SplitRows];
+  splitCols: ["splitCols", M.SplitCols];
   regionLayout: ["regionLayout", M.RegionLayout];
   edgeEnd: ["edgeEnd", M.EdgeEnd];
   labelLayout: ["labelLayout", M.LabelLayout];

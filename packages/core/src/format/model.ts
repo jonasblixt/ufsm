@@ -221,11 +221,39 @@ export interface StateLayout {
    * lines need; the rest is hidden behind a marker. Omitted: as tall as its lines (diagram/action-block.ts).
    */
   actionsHeight?: number;
+  /**
+   * States only: how the regions are arranged inside the state. Omitted: stacked top-down in document order
+   * (`{ rows: [every region] }`).
+   */
+  split?: Split;
 }
 
-export interface RegionLayout {
-  /** Height of the region band inside its state. Omitted: fill the rest of the state. */
+/**
+ * A state's regions arranged as a tree of splits: `rows` stacks its items top-down, `cols` puts them side by side,
+ * left to right. An item is a region id or a split of the other direction. Every item takes its stored size along its
+ * split (a region's `h` in rows and `w` in cols, from `diagram.regions`; a nested split's own `h` or `w`); an item
+ * without one fills the rest.
+ */
+export interface SplitRows {
+  rows: (Id | SplitCols)[];
+  /** Its width as an item of a `cols` split. */
+  w?: number;
+}
+
+export interface SplitCols {
+  cols: (Id | SplitRows)[];
+  /** Its height as an item of a `rows` split. */
   h?: number;
+}
+
+export type Split = SplitRows | SplitCols;
+export type SplitItem = Id | Split;
+
+export interface RegionLayout {
+  /** Height of the region inside its state, as an item of a `rows` split. Omitted: fill the rest. */
+  h?: number;
+  /** Width of the region, as an item of a `cols` split. Omitted: fill the rest. */
+  w?: number;
   /** Draw the region's contents on a sheet of its own. */
   offPage?: true;
 }

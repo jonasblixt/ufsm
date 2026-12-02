@@ -322,6 +322,40 @@ actions, timers or internal transitions) an action block, then its
 regions stacked top-down. Each region takes `diagram.regions[id].h`; a region
 without `h` fills the rest of the state.
 
+### Regions side by side: `split`
+
+`diagram.states[id].split` (states only, optional) arranges the regions in a
+tree instead of one stack:
+
+```jsonc
+"states":  { "s1": { "x": 40, "y": 40, "w": 900, "h": 600,
+                     "split": { "cols": ["r1", { "rows": ["r2", "r3"], "w": 300 }, "r4"] } } },
+"regions": { "r1": { "w": 400 }, "r2": { "h": 200 } }
+```
+
+- A split is `{ "rows": [...] }` (its items stacked top-down) or
+  `{ "cols": [...] }` (side by side, left to right), with at least two
+  items. An item is a region id or a split of the other direction; a split
+  directly inside one of its own direction is an error.
+- Along its split every item takes its stored size: a region's is
+  `diagram.regions[id].h` in rows and `.w` in cols; a nested split carries its
+  own (`h` on a `cols` split inside rows, `w` on a `rows` split inside cols).
+  An item without one fills what is left, so the last item of a split usually
+  has none. Across its split an item spans it.
+- The split names every region of the state exactly once. One that does not
+  is not used: the regions are drawn stacked and the design rule check warns
+  (`split-regions`).
+- Without `split` the regions are rows in document order, and the writer
+  leaves out a split that says just that. A size on the root split means
+  nothing and is not written.
+- The arrangement is drawing only. What a machine does follows the order of
+  `regions` in the `machine` section (docs/semantics.md, document order); the
+  editor inserts a new region right after the one it was split from (right
+  before it when it is put above or to the left), so the tree read top-down
+  and left to right, depth first, is that order.
+- Coordinates do not change: a vertex is stored relative to the state that
+  owns its region, wherever the region lies inside it.
+
 ### Action block
 
 The action block lists, in this order, the entry actions, the exit actions,
@@ -353,7 +387,7 @@ block as drawn.
 
 The design rule check warns when a state is too low or too narrow for what
 its block shows (`actions-clipped`) and when the block reaches over a vertex
-in the state's first region (`actions-overlap`). Lines hidden by
+in one of the state's regions (`actions-overlap`). Lines hidden by
 `actionsHeight` are not reported.
 
 `orientation` applies to `fork`/`join` only (`vertical` by default).
@@ -503,7 +537,7 @@ duplicate state names in a region, two timers that can run at the same time (on 
 it, or states in orthogonal regions) firing the same event (`timer-same-event`), unused declarations, behaviour options
 under `targets`, API options there that are not `true`/`false` and an `out` that is not a folder name
 (`target-option`), a `target` that is not a code generator (`unknown-target`), stale or missing
-layout, and drawings that do not fit their sheet (outside the drawing frame,
+layout, a state's `split` that does not name each of its regions once (`split-regions`), and drawings that do not fit their sheet (outside the drawing frame,
 or over the title block; see "Drawing frame and title block"; a transition's label counts, its width estimated at
 7 units per character), notes, frames and arrows whose region or attached element does not exist
 (`annotation-region`, `arrow-ref`) or whose id another element has (`annotation-id`), a `{id}` in a note that names

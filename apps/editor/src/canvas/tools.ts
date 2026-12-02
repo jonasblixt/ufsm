@@ -222,7 +222,8 @@ export function toolActions(app: App, input: InputState) {
       if (isVertexTool(s.tool)) s.ghost = { kind: s.tool, box: newVertexBox(s.tool, p, s.horizontal) };
       else if (isNoteTool(s.tool)) s.ghost = { kind: s.tool, box: noteBox(s.tool, p, p, false) };
       else if (s.tool === "region") {
-        const v = vertexAt(app, p);
+        // the state that would get a region
+        const v = hitTest(d.index, d.sheet, p.x, p.y, 6 / app.canvas.view.scale).vertex;
         s.ghost = v?.kind === "state" ? { kind: s.tool, box: vertexBox(d.index, v.id) } : undefined;
       }
       app.canvas.canvas.style.cursor = "crosshair";
@@ -271,11 +272,12 @@ export function toolActions(app: App, input: InputState) {
       s.placing = undefined;
       if (!d || !pl) return;
       if (pl.kind === "region") {
-        const v = vertexAt(app, at());
-        if (v?.kind === "state") {
-          app.edits.addRegionTo(v.id);
-          app.ws.select([v.id]);
-        } else app.ws.say("Click a state to add a region to it.");
+        const p = at();
+        const hit = hitTest(d.index, d.sheet, p.x, p.y, 6 / app.canvas.view.scale);
+        if (hit.vertex?.kind === "state") {
+          app.edits.addRegionTo(hit.vertex.id);
+          app.ws.select([hit.vertex.id]);
+        } else app.ws.say("Click a state to give it a region.");
         return;
       }
       if (pl.error) {

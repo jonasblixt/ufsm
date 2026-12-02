@@ -8,7 +8,7 @@
  */
 import type { State, UfsmDocument } from "@ufsm/core";
 import {
-  moveRegionSplit,
+  moveDivider,
   moveSelection,
   removeBendPoint,
   resizeAnnotation,
@@ -33,7 +33,7 @@ import {
   edgeGeometry,
   noteDisplayText,
   noteHeightFor,
-  regionBoxes,
+  regionDividers,
   routeInfo,
   vertexBox,
   type MeasureText,
@@ -83,8 +83,11 @@ function applyDrag(d: UfsmDocument, drag: Drag, x: number, y: number, measure: M
       break;
     }
     case "split": {
-      const band = regionBoxes(base, base.vertices.get(grip.id)!.vertex as State)[grip.k]!.box;
-      moveRegionSplit(d, grip.id, grip.k, band.y + band.h + dy);
+      const dividers = regionDividers(base, base.vertices.get(grip.id)!.vertex as State);
+      for (const g of [grip, grip.also]) {
+        const div = g && dividers.find((x) => x.k === g.k && x.path.join() === g.path.join());
+        if (div) moveDivider(d, grip.id, div.path, div.k, div.at + (div.axis === "y" ? dy : dx));
+      }
       break;
     }
     case "actions": {
@@ -141,6 +144,20 @@ export function pointerActions(app: App, input: InputState) {
     const v = hitTest(d.index, d.sheet, x, y, slop()).vertex;
     return hitAnnotation(d.index, d.sheet, x, y, slop(), "frames", canvas.measure, v) ?? v?.id;
   };
+  /**
+   * The region a click on state `id` selects instead: the one under the pointer when the state is what is selected
+   * already, or one of its regions is (the second click goes one level in).
+   */
+  const regionIn = (id: string): string | undefined => {
+    const d = app.ws.active;
+    const v = d?.index.vertices.get(id)?.vertex;
+    if (!d || v?.kind !== "state" || d.selection.size !== 1) return undefined;
+    const sel = d.selection.values().next().value!;
+    if (sel !== id && !v.regions?.some((r) => r.id === sel)) return undefined;
+    const [x, y] = canvas.screenToWorld(input.x, input.y);
+    const hit = hitTest(d.index, d.sheet, x, y, slop());
+    return hit.vertex?.id === id ? hit.region?.id : undefined;
+  };
   /** A click on a handle keeps the selection (the handle belongs to it). */
   const onHandle = (): boolean =>
     s.pressGrip !== undefined && s.pressGrip.kind !== "move" && s.pressGrip.kind !== "label";
@@ -195,7 +212,7 @@ export function pointerActions(app: App, input: InputState) {
       }
       if (onHandle()) return;
       const id = pickAt(input.x, input.y);
-      app.ws.select(id ? [id] : []);
+      app.ws.select(id ? [regionIn(id) ?? id] : []);
     },
     toggleAtPointer: () => {
       const d = app.ws.active;

@@ -20,7 +20,7 @@ import {
   annotationSheet,
   arrowPoints,
   edgeGeometry,
-  regionBoxes,
+  regionDividers,
   routeInfo,
   type MeasureText,
   type Point,
@@ -30,7 +30,11 @@ import { drawnBox, forEachVisible, hitAnnotation, hitTest, hitTransition } from 
 export type Grip =
   | { kind: "move"; id: Id }
   | { kind: "resize"; id: Id; edges: Edge[] }
-  | { kind: "split"; id: Id; k: number }
+  /**
+   * A divider between a state's regions (after item `k` of the split at `path`, core's regionDividers); with `also`,
+   * the point where a second divider ends on it: both move.
+   */
+  | { kind: "split"; id: Id; path: number[]; k: number; also?: { path: number[]; k: number } }
   | { kind: "actions"; id: Id }
   | { kind: "end"; id: Id; end: EdgeEndName; pinned: boolean }
   | { kind: "jog"; id: Id }
@@ -68,7 +72,9 @@ const RESIZE: { edges: Edge[]; fx: number; fy: number; cursor: string }[] = [
 ];
 
 /** Handles of the selected elements drawn on `sheet`. Resize and separator handles only for a single selected vertex. */
-export function handlesFor(index: DocIndex, sheet: Region, selection: ReadonlySet<Id>): Handle[] {
+export function handlesFor(index: DocIndex, sheet: Region, picked: ReadonlySet<Id>): Handle[] {
+  // a selected region shows its state's handles: the dividers around it and the state's sides
+  const selection = new Set([...picked].map((id) => index.regions.get(id)?.owner?.id ?? id));
   const visible = new Set<Id>();
   forEachVisible(index, sheet, (v) => visible.add(v.id));
   const out: Handle[] = [];
@@ -107,17 +113,33 @@ export function handlesFor(index: DocIndex, sheet: Region, selection: ReadonlySe
           cursor: "ns-resize",
         });
       }
-      const bands = regionBoxes(index, v);
-      bands.slice(0, -1).forEach(({ box }, k) => {
+      const dividers = regionDividers(index, v);
+      for (const d of dividers) {
+        const mid = (d.span[0] + d.span[1]) / 2;
         out.push({
-          grip: { kind: "split", id, k },
-          x: box.x + box.w / 2,
-          y: box.y + box.h,
+          grip: { kind: "split", id, path: d.path, k: d.k },
+          x: d.axis === "y" ? mid : d.at,
+          y: d.axis === "y" ? d.at : mid,
           shape: "bar",
-          span: [box.x, box.x + box.w],
-          cursor: "ns-resize",
+          span: d.span,
+          axis: d.axis === "y" ? "x" : "y",
+          cursor: d.axis === "y" ? "ns-resize" : "ew-resize",
         });
-      });
+      }
+      // where a divider ends on one of the other direction, the point moves both
+      for (const a of dividers) {
+        for (const b of dividers) {
+          if (a.axis === b.axis || !b.span.includes(a.at) || a.span[0] >= b.at || a.span[1] <= b.at) continue;
+          out.push({
+            grip: { kind: "split", id, path: a.path, k: a.k, also: { path: b.path, k: b.k } },
+            x: a.axis === "x" ? a.at : b.at,
+            y: a.axis === "x" ? b.at : a.at,
+            shape: "square",
+            hidden: true,
+            cursor: "move",
+          });
+        }
+      }
     }
   }
   for (const id of selection) {
@@ -238,7 +260,9 @@ export function gripAt(
   // a frame in a state's region is drawn over that state, so its outline wins even when the state is selected
   const frame = hitAnnotation(index, sheet, x, y, 6 / scale, "frames", measure, hit.vertex);
   if (frame) return { grip: { kind: "move", id: frame }, cursor: "move" };
-  if (hit.vertex && (selection.has(hit.vertex.id) || !hit.region))
+  const v = hit.vertex;
+  const regionPicked = v?.kind === "state" && v.regions?.some((r) => selection.has(r.id)) === true;
+  if (hit.vertex && (selection.has(hit.vertex.id) || regionPicked || !hit.region))
     return { grip: { kind: "move", id: hit.vertex.id }, cursor: "move" };
   return undefined;
 }

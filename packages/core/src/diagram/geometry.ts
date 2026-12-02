@@ -18,6 +18,8 @@ import {
   type LabelLayout,
   type Region,
   type Side,
+  type Split,
+  type SplitItem,
   type State,
   type StateLayout,
   type Transition,
@@ -98,21 +100,143 @@ export function actionBlockHeight(index: DocIndex, s: State): number {
   return actionBlock(index, s).height;
 }
 
+export type SplitDir = "rows" | "cols";
+
+/** A region as laid out inside its state. */
+export interface RegionCell {
+  region: Region;
+  box: Box;
+  /** Its stored size along the split it is an item of (`h` in rows, `w` in cols); undefined: it fills the rest. */
+  stored: number | undefined;
+}
+
+/** A split as laid out: its items top-down (rows) or left to right (cols). */
+export interface RegionSplit {
+  dir: SplitDir;
+  items: RegionItem[];
+  box: Box;
+  /** Its stored size along the split it is an item of; undefined for the root and for an item that fills the rest. */
+  stored: number | undefined;
+  /** The stored node; undefined for the root of a state without a stored split. */
+  node: Split | undefined;
+}
+
+export type RegionItem = RegionCell | RegionSplit;
+
+export const isRegionSplit = (item: RegionItem): item is RegionSplit => "items" in item;
+
+/** The items of a stored split node, whichever direction it has. */
+export function splitItems(node: Split): SplitItem[] {
+  return "rows" in node ? node.rows : node.cols;
+}
+
 /**
- * Absolute bands of a state's regions, top-down. Regions start below the
- * header and the entry/exit block; each takes its layout height, and a
- * region without one fills what is left.
+ * The stored split of a state when it can be used: it names every region of the state exactly once and nothing else.
+ * Otherwise undefined, and the regions are drawn stacked (the design rule check reports a split that is not used).
  */
-export function regionBoxes(index: DocIndex, s: State): { region: Region; box: Box }[] {
+export function usableSplit(index: DocIndex, s: State): Split | undefined {
+  const split = index.doc.diagram?.states[s.id]?.split;
+  const regions = s.regions ?? [];
+  if (!split || regions.length === 0) return undefined;
+  const want = new Set(regions.map((r) => r.id));
+  const seen = new Set<Id>();
+  const ok = (node: Split): boolean =>
+    splitItems(node).every((item) => {
+      if (typeof item !== "string") return ok(item);
+      if (!want.has(item) || seen.has(item)) return false;
+      seen.add(item);
+      return true;
+    });
+  return ok(split) && seen.size === want.size ? split : undefined;
+}
+
+/**
+ * A state's regions as laid out: the tree of its split (stacked top-down in document order without one), every item
+ * with its absolute box. The regions start below the header and the action block; along a split each item takes its
+ * stored size, and an item without one fills what is left. Undefined for a state without regions.
+ */
+export function regionTree(index: DocIndex, s: State): RegionSplit | undefined {
+  const regions = s.regions ?? [];
+  if (regions.length === 0) return undefined;
+  const byId = new Map(regions.map((r) => [r.id, r]));
+  const layouts = index.doc.diagram?.regions;
   const sb = vertexBox(index, s.id);
-  let y = sb.y + HEADER_H + actionBlockHeight(index, s);
-  const bottom = sb.y + sb.h;
-  return (s.regions ?? []).map((region) => {
-    const h = index.doc.diagram?.regions[region.id]?.h ?? Math.max(bottom - y, 0);
-    const box = { x: sb.x, y, w: sb.w, h };
-    y += h;
-    return { region, box };
-  });
+  const top = sb.y + HEADER_H + actionBlockHeight(index, s);
+  const lay = (dir: SplitDir, items: SplitItem[], node: Split | undefined, box: Box, stored?: number): RegionSplit => {
+    const rows = dir === "rows";
+    let pos = rows ? box.y : box.x;
+    const end = rows ? box.y + box.h : box.x + box.w;
+    const out: RegionItem[] = items.map((item) => {
+      const own =
+        typeof item === "string" ? (rows ? layouts?.[item]?.h : layouts?.[item]?.w) : "rows" in item ? item.w : item.h;
+      const size = own ?? Math.max(end - pos, 0);
+      const b: Box = rows ? { x: box.x, y: pos, w: box.w, h: size } : { x: pos, y: box.y, w: size, h: box.h };
+      pos += size;
+      if (typeof item === "string") return { region: byId.get(item)!, box: b, stored: own };
+      return "rows" in item ? lay("rows", item.rows, item, b, own) : lay("cols", item.cols, item, b, own);
+    });
+    return { dir, items: out, box, stored, node };
+  };
+  const area: Box = { x: sb.x, y: top, w: sb.w, h: Math.max(sb.y + sb.h - top, 0) };
+  const split = usableSplit(index, s);
+  if (!split)
+    return lay(
+      "rows",
+      regions.map((r) => r.id),
+      undefined,
+      area,
+    );
+  return "rows" in split ? lay("rows", split.rows, split, area) : lay("cols", split.cols, split, area);
+}
+
+/** Every region cell of a laid-out split, in the tree's order (top-down, left to right, depth first). */
+export function regionCells(tree: RegionSplit | undefined): RegionCell[] {
+  if (!tree) return [];
+  return tree.items.flatMap((item) => (isRegionSplit(item) ? regionCells(item) : [item]));
+}
+
+/** Absolute boxes of a state's regions, in document order (see regionTree). */
+export function regionBoxes(index: DocIndex, s: State): { region: Region; box: Box }[] {
+  const cells = new Map(regionCells(regionTree(index, s)).map((c) => [c.region.id, c]));
+  return (s.regions ?? []).map((region) => ({ region, box: cells.get(region.id)!.box }));
+}
+
+/** The line between two neighbouring items of a split. */
+export interface RegionDivider {
+  /** The split it belongs to: item indexes from the root (empty: the root). */
+  path: number[];
+  /** It lies after item `k` of that split. */
+  k: number;
+  /** The axis it moves along: "y" for the horizontal line between rows, "x" for the vertical line between cols. */
+  axis: "x" | "y";
+  /** Its position on that axis. */
+  at: number;
+  /** Its extent on the other axis. */
+  span: [number, number];
+}
+
+/** The dividers between a state's regions, outer splits first. */
+export function regionDividers(index: DocIndex, s: State): RegionDivider[] {
+  const out: RegionDivider[] = [];
+  const visit = (node: RegionSplit, path: number[]): void => {
+    const rows = node.dir === "rows";
+    node.items.slice(0, -1).forEach((item, k) => {
+      const b = item.box;
+      out.push({
+        path,
+        k,
+        axis: rows ? "y" : "x",
+        at: rows ? b.y + b.h : b.x + b.w,
+        span: rows ? [node.box.x, node.box.x + node.box.w] : [node.box.y, node.box.y + node.box.h],
+      });
+    });
+    node.items.forEach((item, k) => {
+      if (isRegionSplit(item)) visit(item, [...path, k]);
+    });
+  };
+  const tree = regionTree(index, s);
+  if (tree) visit(tree, []);
+  return out;
 }
 
 /** Absolute origin used for a transition's `via` and `label` coordinates. */
