@@ -2,7 +2,14 @@
 // Copyright (C) 2026 Jonas Blixt <jonas@blxt.se>
 
 import { declName, vertexName, type DocIndex } from "./doc-index";
-import type { Action, GuardTerm, InternalTransition, Timer, Transition } from "../format/model";
+import {
+  TIMER_APP,
+  type Action,
+  type GuardTerm,
+  type InternalTransition,
+  type Timer,
+  type Transition,
+} from "../format/model";
 
 /** `lamp_off()` or `^sDone`. */
 export function actionLabel(index: DocIndex, a: Action): string {
@@ -50,9 +57,11 @@ export function internalTransitionLabel(index: DocIndex, t: InternalTransition):
   return s;
 }
 
-/** A timer's duration as written: `20 s`, `every 500 ms`. */
+/** A timer's duration as written: `20 s`, `every 500 ms`; `app`, `every app` when the application sets the time. */
 export function timerDurationLabel(t: Timer): string {
-  return t.every !== undefined ? `every ${t.every} ${t.unit}` : `${t.after} ${t.unit}`;
+  const n = t.every ?? t.after;
+  const time = n === TIMER_APP ? "app" : `${n} ${t.unit}`;
+  return t.every !== undefined ? `every ${time}` : time;
 }
 
 /** A timer where the context already says it is one (the Properties panel's Timers list): `travel(20 s, eTravelTimeout)`. */
@@ -60,7 +69,10 @@ export function timerText(index: DocIndex, t: Timer): string {
   return `${t.name}(${timerDurationLabel(t)}, ${declName(index, t.event)})`;
 }
 
-/** A timer in a list of mixed things (the CLI, the search): `t/travel(20 s, eTravelTimeout)`, `t/poll(every 500 ms, ePoll)`. */
+/**
+ * A timer in a list of mixed things (the CLI, the search): `t/travel(20 s, eTravelTimeout)`, `t/poll(every 500 ms, ePoll)`,
+ * `t/retry(app, eRetry)`.
+ */
 export function timerLabel(index: DocIndex, t: Timer): string {
   return `t/${timerText(index, t)}`;
 }

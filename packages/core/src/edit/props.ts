@@ -18,6 +18,7 @@ import { DECL_PREFIX, ID_PREFIX, IdAllocator } from "../format/ids";
 import type { OptionKey } from "../format/options";
 import {
   IDENTIFIER,
+  TIMER_APP,
   TIMER_MAX_MS,
   TIMER_UNIT_MS,
   type Action,
@@ -364,7 +365,9 @@ export interface TimerChange {
   name?: string;
   /** One-shot (`after`) or periodic (`every`); the count is kept. */
   kind?: "after" | "every";
-  count?: number;
+  /** A number of `unit`s, or `"app"`: the application sets the time (the unit is dropped). */
+  count?: number | typeof TIMER_APP;
+  /** The unit of a numeric count; a timer that gets a number after `"app"` takes `s` unless this says otherwise. */
   unit?: TimerUnit;
   event?: Id;
 }
@@ -377,7 +380,12 @@ export function setTimer(doc: UfsmDocument, timerId: Id, change: TimerChange): v
   const kind = change.kind ?? (t.every !== undefined ? "every" : "after");
   const count = change.count ?? t.after ?? t.every ?? 1;
   if (change.name !== undefined && t.name !== change.name) t.name = change.name;
-  if (change.unit !== undefined && t.unit !== change.unit) t.unit = change.unit;
+  if (count === TIMER_APP) {
+    if (t.unit !== undefined) delete t.unit;
+  } else {
+    const unit = change.unit ?? t.unit ?? "s";
+    if (t.unit !== unit) t.unit = unit;
+  }
   if (change.event !== undefined && t.event !== change.event) t.event = change.event;
   if (t[kind === "after" ? "every" : "after"] !== undefined) delete t[kind === "after" ? "every" : "after"];
   if (t[kind] !== count) t[kind] = count;

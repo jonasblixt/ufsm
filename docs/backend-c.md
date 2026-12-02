@@ -154,6 +154,26 @@ application in ms (`uint32_t`, up to about 49.7 days). The contract:
 
 See [Timers](semantics.md#timers) for when the machine starts and stops them.
 
+A timer whose time the application sets (`"after": "app"` or
+`"every": "app"` in the model) is started with `ms` 0; no fixed timer has a
+duration of 0, so the application knows to look the duration up by the timer
+(from its settings, flash, a menu). The enum's comment says which timers those
+are (`/* after the time the application sets -> eRetry */`), and the header
+says how to read the 0 when the model has any. One-shot or periodic stays the
+model's: `periodic` is passed as for any timer. In `door_timer_start()`:
+
+```c
+uint32_t door_retry_ms = 1500; /* the application's setting */
+
+void door_timer_start(void *user, enum door_timer timer, uint32_t ms, bool periodic)
+{
+    (void)user;
+    if (ms == 0) /* the application sets this timer's time */
+        ms = timer == DOOR_TIMER_retry ? door_retry_ms : 1000;
+    k_timer_start(&door_timers[timer], K_MSEC(ms), periodic ? K_MSEC(ms) : K_NO_WAIT);
+}
+```
+
 With Zephyr, one `k_timer` per timer and the same message queue as the other
 events (no Zephyr code ships with uFSM; this is a sketch for the application):
 

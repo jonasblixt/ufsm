@@ -131,6 +131,11 @@ struct DoorHandler {
 };
 ```
 
+A timer whose time the application sets (`"after": "app"` or `"every": "app"`
+in the model) is started with `ms` 0: look its duration up by the timer in
+`timer_start`. One-shot or periodic stays the model's (`periodic`). See
+[backend-c.md](backend-c.md#timers).
+
 The contract, as in every language:
 
 - Stopping a timer that is not running does nothing.

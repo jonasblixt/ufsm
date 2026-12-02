@@ -149,21 +149,19 @@
       "additionalProperties": false
     },
     "timer": {
-      "description": "A timer of a state, started after its entry actions and stopped before its exit actions; when it expires the application sends `event` through process(). Exactly one of after and every.",
+      "description": "A timer of a state, started after its entry actions and stopped before its exit actions; when it expires the application sends `event` through process(). Exactly one of after and every: a number of units (with unit), or \"app\" when the application sets the time (without unit).",
       "type": "object",
-      "required": ["id", "name", "unit", "event"],
+      "required": ["id", "name", "event"],
       "properties": {
         "id": { "$ref": "#/definitions/id" },
         "name": { "type": "string" },
         "after": {
-          "description": "One-shot: expires once, this many units after the start.",
-          "type": "integer",
-          "minimum": 1
+          "description": "One-shot: expires once, this many units after the start, or after a time the application sets.",
+          "anyOf": [{ "type": "integer", "minimum": 1 }, { "type": "string", "const": "app" }]
         },
         "every": {
-          "description": "Periodic: expires every this many units until stopped.",
-          "type": "integer",
-          "minimum": 1
+          "description": "Periodic: expires every this many units until stopped, or every period the application sets.",
+          "anyOf": [{ "type": "integer", "minimum": 1 }, { "type": "string", "const": "app" }]
         },
         "unit": { "$ref": "#/definitions/timerUnit" },
         "event": { "$ref": "#/definitions/id" },
@@ -171,10 +169,23 @@
       },
       "additionalProperties": false,
       "not": { "required": ["after", "every"] },
-      "anyOf": [{ "required": ["after"] }, { "required": ["every"] }],
+      "anyOf": [
+        { "required": ["after", "unit"], "properties": { "after": { "type": "integer" } } },
+        { "required": ["every", "unit"], "properties": { "every": { "type": "integer" } } },
+        {
+          "required": ["after"],
+          "properties": { "after": { "const": "app" } },
+          "not": { "required": ["unit"] }
+        },
+        {
+          "required": ["every"],
+          "properties": { "every": { "const": "app" } },
+          "not": { "required": ["unit"] }
+        }
+      ],
       "errorMessage": {
         "not": "expected exactly one of 'after' or 'every'",
-        "anyOf": "expected exactly one of 'after' or 'every'"
+        "anyOf": "expected exactly one of 'after' or 'every': a number with a 'unit', or \"app\" (the application sets the time) without one"
       }
     },
     "timerUnit": { "enum": ["ms", "s", "min", "h"] },

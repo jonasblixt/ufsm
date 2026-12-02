@@ -1,0 +1,36 @@
+{
+  "model": "../models/test_timers_app.ufsm",
+  "doc": "A timer whose time the application sets (\"app\") is started and stopped like any timer, in timer order beside a timer with a fixed duration; its start passes 0 ms, which traces spell `app`.",
+  "steps": [
+    {
+      "reset": true,
+      "expect": ["stop:retry", "stop:poll", "stop:guard", "eIdle"],
+      "active": ["Idle"],
+      "doc": "reset() stops every timer first, the application's ones included."
+    },
+    {
+      "send": "eGo",
+      "expect": ["eBusy", "start:retry(app)", "start:poll(every app)", "start:guard(5000 ms)"],
+      "active": ["Busy"],
+      "doc": "Busy's timers start after its entry actions, in list order: a one-shot and a periodic timer whose time the application sets, then a fixed one."
+    },
+    { "send": "ePoll", "expect": ["poll_once"], "doc": "An expiry of the periodic timer handled by an internal transition: no timer is touched." },
+    {
+      "send": "eRetry",
+      "expect": ["stop:retry", "stop:poll", "stop:guard", "xBusy", "eIdle"],
+      "active": ["Idle"],
+      "doc": "Leaving Busy stops its timers in list order, before its exit actions."
+    },
+    {
+      "send": "eGo",
+      "expect": ["eBusy", "start:retry(app)", "start:poll(every app)", "start:guard(5000 ms)"],
+      "doc": "Entering again starts them again."
+    },
+    {
+      "send": "eTimeout",
+      "expect": ["stop:retry", "stop:poll", "stop:guard", "xBusy", "give_up", "eIdle"],
+      "active": ["Idle"],
+      "doc": "The fixed timer's expiry leaves Busy the same way."
+    }
+  ]
+}

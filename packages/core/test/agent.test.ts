@@ -993,3 +993,28 @@ describe("agent band heights and notes", () => {
     assert.doesNotMatch(t(await callTool(host, "inspect_machine")), /\(over /);
   });
 });
+
+describe("agent timers whose time the application sets", () => {
+  it('timer.add takes "app" without a unit; inspect_machine says the application sets the time', () => {
+    const doc = dimmer();
+    runSteps(doc, [
+      { command: "timer.add", params: { state: "Off", name: "retry", after: "app", event: "eRetry" } },
+      { command: "timer.add", params: { state: "Off", name: "poll", every: "app", event: "ePoll" } },
+    ]);
+    const off = doc.machine.root.states.find((v) => v.kind === "state" && v.name === "Off");
+    assert.ok(off?.kind === "state");
+    assert.deepEqual(
+      off.timers!.map((t) => [t.name, t.after, t.every, t.unit]),
+      [
+        ["retry", "app", undefined, undefined],
+        ["poll", undefined, "app", undefined],
+      ],
+    );
+    assert.deepEqual(checkV1(doc), []);
+    assert.throws(
+      () =>
+        runSteps(doc, [{ command: "timer.add", params: { state: "Off", after: "app", unit: "s", event: "eRetry" } }]),
+      /has no unit/,
+    );
+  });
+});

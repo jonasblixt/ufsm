@@ -134,28 +134,35 @@ only the execution differs. See [semantics.md](semantics.md#internal-transitions
 A state's `timers` list holds timers the machine starts when the state is
 entered (after its `entry` actions) and stops when it is left (before its
 `exit` actions). The application runs them and, when one expires, sends its
-`event` through `process()`. They have no diagram layout: the editor lists
-them in the state's action block after `entry` and `exit`, as
-`20 s → eTravelTimeout` behind an icon that tells a one-shot timer from a
-periodic one (lists such as the CLI's write `t/travel(20 s, eTravelTimeout)`
-or `t/poll(every 500 ms, ePoll)`).
+`event` through `process()`. The duration is the model's, or the
+application's: `"app"` instead of a number leaves the time to the application
+(from its settings, say), and the model only says when the timer runs, whether
+it repeats and what it sends. They have no diagram layout: the editor lists
+them in the state's action block after `entry` and `exit`, by name, as
+`travel (20 s) → eTravelTimeout`, or `retry → eRetry` when the application
+sets the time, behind an icon that tells a one-shot timer from a periodic one
+(lists such as the CLI's write `t/travel(20 s, eTravelTimeout)`,
+`t/poll(every 500 ms, ePoll)` or `t/retry(app, eRetry)`).
 
 ```jsonc
 { "id": "tm1", "name": "travel", "after": 20, "unit": "s", "event": "ev3" }
 { "id": "tm2", "name": "poll", "every": 500, "unit": "ms", "event": "ev4", "doc": "…" }
+{ "id": "tm3", "name": "retry", "after": "app", "event": "ev5" }
 ```
 
 | Field | Meaning |
 |-------|---------|
 | `id` | Unique in the document like every id; new ones are `tm1`, `tm2`, … |
 | `name` | Identifier, unique among the machine's timers; it names the timer in generated code |
-| `after` / `every` | Exactly one: one-shot or periodic. A whole number from 1 up |
-| `unit` | `"ms"`, `"s"`, `"min"` or `"h"` (required) |
+| `after` / `every` | Exactly one: one-shot or periodic. A whole number from 1 up, or `"app"`: the |
+| | application sets the time (generated code starts it with 0 ms) |
+| `unit` | `"ms"`, `"s"`, `"min"` or `"h"`; required with a number, absent with `"app"` |
 | `event` | Id of a declared **event** (not a signal: signals are internal) |
 | `doc` | Optional |
 
-The duration in ms must fit an unsigned 32-bit integer (at most
-4 294 967 295 ms, about 49.7 days); the design rule check enforces it.
+A duration in ms must fit an unsigned 32-bit integer (at most
+4 294 967 295 ms, about 49.7 days); the design rule check enforces it. A time
+the application sets is not checked.
 No option turns timers on: generated code has a timer API exactly when the
 model has timers. See [semantics.md](semantics.md#timers).
 

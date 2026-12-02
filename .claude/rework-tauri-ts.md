@@ -152,6 +152,11 @@ the generated code. Status refers to the new implementation.
       C/Python/TS/Rust APIs (traces + random models with timers in every differential pass), CLI (`run`, `info`, `list`),
       editor (action block, Properties › Timers, Edit › Add Timer, clipboard, search, simulator Timers with Fire), docs incl.
       the Zephyr example in backend-c.md (2026-10-11)
+- [x] Timers whose time the application sets (decisions log 2026-12-02): `"after": "app"` / `"every": "app"` in format
+      v1 (schema, reader, writer, check), traces `start:retry(app)`, 0 ms through the flat tables, IR and all seven
+      backends (API docs say it when the model has one), action block names every timer (`travel (20 s) → eTimeout`,
+      `retry → eRetry`), Properties › Timers "set by the application", `timer.add` in the MCP, docs, test_timers_app
+      model and trace, random models with them in every differential pass (2026-12-02)
 - [ ] Timers follow-ups: Jonas to review the generated APIs (C and Python reviewed 2026-10-12; `npm run ufsm -- generate c tests/models/test_timers.ufsm -o build
       --debug-info`, also python/ts/rust) and try Properties › Timers and the simulator's Fire in `npm run dev`; an `e` key for
       Add Timer (needs editor.ufsm and a regenerated editor-fsm.ts); reorder timers in Properties (as for other lists);

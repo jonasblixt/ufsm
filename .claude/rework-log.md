@@ -832,3 +832,14 @@ Measured over the 21 valid legacy models (864 KB):
   (`moveSelection`). `inspect_machine` shows the bands of orthogonal regions, a "notes and frames" section (a note
   over a state is marked), and each sheet's line counts (drawingMetrics), so a polish can be measured without running
   layout.region again. `growBand` now moves the notes of the bands below too (it moved only their vertices).
+- 2026-12-02 Version 0.13.0 set everywhere docs/releasing.md lists (not committed or tagged). Timers whose time the
+  application sets: `"app"` for `after`/`every` without a unit (schema with four `anyOf` shapes, so a number needs a
+  unit and "app" refuses one); `timerMs` gives 0 and 0 flows unchanged to the generated `timer_start`; `timerMsText`
+  (format/model.ts, so ir/print can use it) writes `app` in traces, `ufsm run`, simulate and the simulator log; backends
+  share `timerDurationComment` and document the 0 under `hasAppTimers` (ir/analyze.ts), so models without such timers
+  generate byte-identical code. Action block: every timer by name, the time in parentheses when the model has one;
+  timers in a 300-wide state no longer fit two to a line, so the action-block tests (unit and browser) count 10 lines
+  where they counted 9; no repo model's findings changed (only test_timers.ufsm has timers). Random models draw "app"
+  from a stream of their own (20% of timers), leaving the earlier corpus as it was. test_timers_app.ufsm + trace,
+  hand-derived from semantics.md; Properties › Timers has "set by the application" as the unit list's last choice
+  (browser check, 489 passed).

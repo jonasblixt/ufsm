@@ -40,6 +40,8 @@ export interface IrAnalysis {
   hasTerminate: boolean;
   /** The model has timers: the code has a timer API. */
   hasTimers: boolean;
+  /** Some timer's time is set by the application (started with 0 ms): the API docs say how to read that. */
+  hasAppTimers: boolean;
   /** `maxMicrosteps` is above 0: calls count microsteps and fail with a livelock error past the limit. */
   checkSteps: boolean;
   /** `checkSteps`, and some statement counts a microstep: the code needs a step counter. */
@@ -70,6 +72,7 @@ export function analyzeIr(ir: IrModule, maxMicrosteps: number): IrAnalysis {
     hasQueue: emitsSignals(ir),
     hasTerminate: someStmt(ir, (s) => s.op === "terminate"),
     hasTimers: ir.timers.length > 0,
+    hasAppTimers: ir.timers.some((t) => t.ms === 0),
     checkSteps,
     countSteps: checkSteps && someStmt(ir, (s) => s.op === "microstep"),
     fallible,

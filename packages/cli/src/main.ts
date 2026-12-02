@@ -31,6 +31,7 @@ import {
   vertexName,
   type GenerateOverrides,
   type LoadedModel,
+  timerMsText,
 } from "@ufsm/core";
 import { locate, locationText, sheets } from "@ufsm/core/diagram";
 import { flatten, lowerToIr, printIr, hex32 } from "@ufsm/core/pipeline";
@@ -307,7 +308,7 @@ function main(argv: string[]): number {
                 console.log(`   emit  ${e.signal}`);
                 break;
               case "timer-start":
-                console.log(`   start ${e.timer} (${e.periodic ? "every " : ""}${e.ms} ms)`);
+                console.log(`   start ${e.timer} (${e.periodic ? "every " : ""}${timerMsText(e.ms)})`);
                 break;
               case "timer-stop":
                 console.log(`   stop  ${e.timer}`);

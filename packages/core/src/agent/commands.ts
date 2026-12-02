@@ -16,6 +16,7 @@ import {
   GRID,
   PAPER_SIZES,
   PSEUDO_KINDS,
+  TIMER_APP,
   TIMER_UNITS,
   type Id,
   type Paper,
@@ -692,13 +693,21 @@ const internalAdd = command({
 const timerAdd = command({
   id: "timer.add",
   label: "Add timer",
-  doc: "Add a timer to a state: started on entry, stopped on exit, sends its event after (one-shot) or every (periodic) the duration. The application runs the clock.",
+  doc: 'Add a timer to a state: started on entry, stopped on exit, sends its event after (one-shot) or every (periodic) the duration. The application runs the clock. after or every "app": the application sets the time (no unit; generated code passes 0 ms and the application looks the timer up by name).',
   params: Type.Object(
     {
       state: Ref("the state"),
       event: Type.String({ description: "event sent on expiry (declared on first use)" }),
-      after: opt(Type.Integer({ minimum: 1, description: "one-shot duration" })),
-      every: opt(Type.Integer({ minimum: 1, description: "period" })),
+      after: opt(
+        Type.Union([Type.Integer({ minimum: 1 }), Type.Literal("app")], {
+          description: 'one-shot duration, or "app" (the application sets it)',
+        }),
+      ),
+      every: opt(
+        Type.Union([Type.Integer({ minimum: 1 }), Type.Literal("app")], {
+          description: 'period, or "app" (the application sets it)',
+        }),
+      ),
       unit: opt(Type.Enum([...TIMER_UNITS], { description: "default s" })),
       name: opt(Type.String({ description: "identifier (default timerN)" })),
     },
@@ -710,7 +719,9 @@ const timerAdd = command({
     const s = resolveState(indexV1(doc), r(ctx, p.state));
     const count = (p.after ?? p.every)!;
     const unit = (p.unit ?? "s") as TimerUnit;
-    const durWhy = timerDurationProblem(count, unit);
+    if (count === TIMER_APP && p.unit !== undefined)
+      throw new AgentError('a timer whose time the application sets ("app") has no unit: leave out unit');
+    const durWhy = count === TIMER_APP ? undefined : timerDurationProblem(count, unit);
     if (durWhy) throw new AgentError(durWhy);
     if (p.name !== undefined) {
       const nameWhy = timerNameProblem(indexV1(doc), p.name);
@@ -718,7 +729,11 @@ const timerAdd = command({
     }
     const event = triggerOf(doc, p.event, ctx.declared);
     const id = addTimer(doc, s.id, event, p.name !== undefined ? { name: p.name } : {})!;
-    setTimer(doc, id, { kind: p.after !== undefined ? "after" : "every", count, unit });
+    setTimer(doc, id, {
+      kind: p.after !== undefined ? "after" : "every",
+      count,
+      ...(count === TIMER_APP ? {} : { unit }),
+    });
     fitState(doc, s.id);
     makeRoom(doc, s.id);
     return { id, text: `timer ${id} in ${vertexPath(indexV1(doc), s.id)}` };

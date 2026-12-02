@@ -79,8 +79,9 @@ sheet is not done. Read `style-guide.md` (skill_reference `{"file": "style-guide
   (absolute, on the sheet). With neither, a vertex goes right of the region's last vertex. `in` names the region (a
   state with no regions gets one).
 - `state.set` changes a state's name or its entry and exit actions. `internal.add` adds a reaction that does not
-  leave the state. `timer.add` adds a timer that starts on entry and sends its event. `delete` removes elements with
-  their contents.
+  leave the state. `timer.add` adds a timer that starts on entry and sends its event: `after` or `every` a number
+  with `unit`, or `"app"` when the application sets the time (no unit). `delete` removes elements with their
+  contents.
 - `region.set` names a region, puts it on a sheet of its own (`own_sheet`) or sets the height of its band among
   orthogonal regions (`height`). `vertex.move` and `vertex.resize` place states and pseudo states; `vertex.move` also
   moves a note or frame by its id.

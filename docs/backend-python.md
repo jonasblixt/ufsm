@@ -128,6 +128,11 @@ class DoorHandler(Protocol):
     # ... actions and guards
 ```
 
+A timer whose time the application sets (`"after": "app"` or `"every": "app"`
+in the model) is started with `ms` 0: look its duration up by the timer in
+`timer_start`. One-shot or periodic stays the model's (`periodic`). See
+[backend-c.md](backend-c.md#timers).
+
 The handler runs the clock (an asyncio task, `threading.Timer`, a GUI
 toolkit's timer, ...) and, on expiry, calls
 `machine.process(door_timer_event(timer))` from the thread that owns the

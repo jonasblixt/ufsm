@@ -102,22 +102,23 @@ describe("action block layout", () => {
       "-:clearFault()",
       "exit:stopMotor(), ledOff(), stopLog(),",
       "-:closeValve()",
-      "after:2 s → eTimeout | every:100 ms → eTick",
-      "after:5 min → eIdle",
+      "after:travel (2 s) → eTimeout",
+      "every:poll (100 ms) → eTick",
+      "after:idle (5 min) → eIdle",
       "internal:eInt / aInt()",
       "internal:eTick [gReady()] / poll(), count()",
     ]);
     assert.deepEqual(
       b.rows.map((r) => r.continued),
-      [false, true, true, false, true, false, false, false, false],
+      [false, true, true, false, true, false, false, false, false, false],
     );
     assert.deepEqual(b.counts, { entry: 6, exit: 4, after: 2, every: 1, internal: 2 });
-    assert.equal(b.auto, 10 + 20 * 9);
+    assert.equal(b.auto, 10 + 20 * 10);
     assert.equal(b.height, b.auto);
-    assert.equal(b.visible, 9);
+    assert.equal(b.visible, 10);
     assert.ok(!b.limited && !b.summary && !b.cut && b.hiddenMarker === undefined);
     assert.deepEqual(b.hidden, { entry: 0, exit: 0, after: 0, every: 0, internal: 0 });
-    // icons at the margin, continuation lines under the first action, the second timer after the first and a gap
+    // icons at the margin, continuation lines under the first action
     assert.deepEqual(
       b.rows[0]!.segments.map((g) => g.x),
       [10],
@@ -126,15 +127,19 @@ describe("action block layout", () => {
       b.rows[1]!.segments.map((g) => g.x),
       [30],
     );
-    assert.deepEqual(
-      b.rows[5]!.segments.map((g) => g.x),
-      [10, 10 + 20 + 14 * 7 + 16],
-    );
   });
   it("uses fewer lines in a wider state and more in a narrower one; a word that is too long keeps its line", () => {
     const wide = block(testDoc(800));
     assert.equal(wide.rows.length, 5, "entry, exit, timers and two internal transitions");
-    assert.equal(texts(wide)[2], "after:2 s → eTimeout | every:100 ms → eTick | after:5 min → eIdle");
+    assert.equal(
+      texts(wide)[2],
+      "after:travel (2 s) → eTimeout | every:poll (100 ms) → eTick | after:idle (5 min) → eIdle",
+    );
+    // timers that fit share a line: each after the one before and a gap
+    assert.deepEqual(
+      wide.rows[2]!.segments.map((g) => g.x),
+      [10, 10 + 20 + 23 * 7 + 16, 10 + 2 * (20 + 16) + (23 + 21) * 7],
+    );
     const narrow = block(testDoc(100));
     assert.equal(narrow.rows.filter((r) => r.segments[0]!.icon === "entry" || r.continued).length >= 6, true);
     assert.equal(texts(narrow)[0], "entry:initMotor(),", "one action per line: 8 characters fit, the word is longer");
@@ -202,7 +207,7 @@ describe("action block with a stored height", () => {
   });
   it("moves the region bands with it", () => {
     const top = (doc: UfsmDocument): number => regionBoxes(indexV1(doc), P(doc))[0]!.box.y;
-    assert.equal(top(testDoc()), 100 + HEADER_H + 190);
+    assert.equal(top(testDoc()), 100 + HEADER_H + 210);
     assert.equal(top(testDoc(300, 90)), 100 + HEADER_H + 90);
   });
   it("is written after orientation, read back and accepted by the schema", () => {
@@ -220,8 +225,8 @@ describe("resizing the action block", () => {
     const before = bands(doc);
     setActionsHeight(doc, "s1", 100 + HEADER_H + 94); // nearest whole line: 90
     assert.equal(doc.diagram!.states["s1"]!.actionsHeight, 90);
-    assert.equal(doc.diagram!.regions["r1"]!.h, 300, "the first band grew by the 100 the block gave up");
-    assert.deepEqual(bands(doc), [before[0]! - 100, before[1]!], "the separator below it stays");
+    assert.equal(doc.diagram!.regions["r1"]!.h, 320, "the first band grew by the 120 the block gave up");
+    assert.deepEqual(bands(doc), [before[0]! - 120, before[1]!], "the separator below it stays");
     assert.equal(vertexBox(indexV1(doc), "s2").y, 400, "contents do not move");
   });
   it("never goes below one line", () => {
@@ -232,7 +237,7 @@ describe("resizing the action block", () => {
   });
   it("is automatic again once every line shows", () => {
     const doc = testDoc(300, 90);
-    doc.diagram!.regions["r1"]!.h = 300;
+    doc.diagram!.regions["r1"]!.h = 320;
     setActionsHeight(doc, "s1", 2000);
     assert.equal(doc.diagram!.states["s1"]!.actionsHeight, undefined);
     assert.equal(doc.diagram!.regions["r1"]!.h, 200);
@@ -250,7 +255,7 @@ describe("resizing the action block", () => {
   });
   it("resets to automatic, and does nothing for a state without a block", () => {
     const doc = testDoc(300, 50);
-    doc.diagram!.regions["r1"]!.h = 340;
+    doc.diagram!.regions["r1"]!.h = 360;
     resetActionsHeight(doc, "s1");
     assert.equal(serializeV1(doc), serializeV1(testDoc()));
     const plain = testDoc();

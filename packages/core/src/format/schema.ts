@@ -68,21 +68,35 @@ const defs = {
     {
       id: ref("id"),
       name: str(),
-      after: opt(Type.Integer({ minimum: 1, description: "One-shot: expires once, this many units after the start." })),
-      every: opt(Type.Integer({ minimum: 1, description: "Periodic: expires every this many units until stopped." })),
-      unit: ref("timerUnit"),
+      after: opt(
+        Type.Union([Type.Integer({ minimum: 1 }), Type.Literal("app")], {
+          description: "One-shot: expires once, this many units after the start, or after a time the application sets.",
+        }),
+      ),
+      every: opt(
+        Type.Union([Type.Integer({ minimum: 1 }), Type.Literal("app")], {
+          description: "Periodic: expires every this many units until stopped, or every period the application sets.",
+        }),
+      ),
+      unit: opt(ref("timerUnit")),
       event: ref("id"),
       doc: opt(str()),
     },
     {
       ...closed,
       description:
-        "A timer of a state, started after its entry actions and stopped before its exit actions; when it expires the application sends `event` through process(). Exactly one of after and every.",
+        'A timer of a state, started after its entry actions and stopped before its exit actions; when it expires the application sends `event` through process(). Exactly one of after and every: a number of units (with unit), or "app" when the application sets the time (without unit).',
       not: { required: ["after", "every"] },
-      anyOf: [{ required: ["after"] }, { required: ["every"] }],
+      anyOf: [
+        { required: ["after", "unit"], properties: { after: { type: "integer" } } },
+        { required: ["every", "unit"], properties: { every: { type: "integer" } } },
+        { required: ["after"], properties: { after: { const: "app" } }, not: { required: ["unit"] } },
+        { required: ["every"], properties: { every: { const: "app" } }, not: { required: ["unit"] } },
+      ],
       errorMessage: {
         not: "expected exactly one of 'after' or 'every'",
-        anyOf: "expected exactly one of 'after' or 'every'",
+        anyOf:
+          "expected exactly one of 'after' or 'every': a number with a 'unit', or \"app\" (the application sets the time) without one",
       },
     },
   ),

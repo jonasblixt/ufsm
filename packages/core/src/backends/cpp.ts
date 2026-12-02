@@ -36,6 +36,7 @@ import {
   type Lines,
   type Prepared,
   type Printed,
+  timerDurationComment,
 } from "./common";
 
 export interface CppOptions extends CommonOptions {
@@ -468,6 +469,8 @@ function cppPreamble(ctx: CppContext, w: Lines): void {
     if (hasTimers) {
       line(0, "//     void timer_start(Timer timer, std::uint32_t ms, bool periodic);");
       line(0, "//     void timer_stop(Timer timer);");
+      if (ctx.hasAppTimers)
+        line(0, "// ms is 0 for a timer whose time the application sets: look its duration up by the timer.");
     }
     if (trace) line(0, "//     void trace(TraceKind kind, std::uint16_t id);");
   }
@@ -542,10 +545,7 @@ function cppEnums(ctx: CppContext, w: Lines): void {
       "Timer",
       "std::uint16_t",
       "Timers: started when their state is entered, stopped when it is left.",
-      ir.timers.map((t, i) => [
-        timerConst[i]!,
-        `${t.periodic ? "every" : "after"} ${t.ms} ms -> ${ir.events[t.event]!.name}`,
-      ]),
+      ir.timers.map((t, i) => [timerConst[i]!, `${timerDurationComment(t)} -> ${ir.events[t.event]!.name}`]),
     );
     line(0, "");
     line(0, `constexpr std::uint16_t timer_count = ${ir.timers.length}u;`);

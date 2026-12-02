@@ -1347,6 +1347,25 @@ check(
 );
 await page.keyboard.press("Escape");
 await page.selectOption('select[aria-label="Unit"]', "min");
+await page.selectOption('select[aria-label="Unit"]', "app");
+tms = (await vtx("s5")).timers;
+check(
+  "the unit list's last choice leaves the time to the application: no count, no unit",
+  JSON.stringify(tms) === JSON.stringify([{ id: tms[0].id, name: "travel", every: "app", event: evTimeout }]) &&
+    (await page.locator('input[aria-label="Duration"]').count()) === 0 &&
+    (await page.locator('details.internal > summary:has-text("travel(") code').textContent()) ===
+      "travel(every app, eTimeout)",
+  JSON.stringify(tms),
+);
+await page.selectOption('select[aria-label="Unit"]', "min");
+tms = (await vtx("s5")).timers;
+check(
+  "...and a unit picked after it gives the timer a duration again: 1 of it",
+  JSON.stringify(tms) === JSON.stringify([{ id: tms[0].id, name: "travel", every: 1, unit: "min", event: evTimeout }]),
+  JSON.stringify(tms),
+);
+await page.fill('input[aria-label="Duration"]', "20");
+await page.keyboard.press("Enter");
 await U("select", ["s2"]);
 await page.fill('input[aria-label="Region name"] >> nth=0', "Upper");
 await page.keyboard.press("Enter");
@@ -2094,11 +2113,12 @@ await U(
   const kb = await scale();
   let ab = await AB();
   check(
-    "the action block wraps entry and exit lists to the state's width and packs the timers",
-    ab.rows.length === 9 &&
-      ab.height === 190 &&
+    "the action block wraps entry and exit lists to the state's width, a timer per line when two named ones do not fit",
+    ab.rows.length === 10 &&
+      ab.height === 210 &&
       ab.rows[1].continued &&
-      ab.rows[5].segments.length === 2 &&
+      ab.rows[5].segments.length === 1 &&
+      ab.rows[5].segments[0].text === "travel (2 s) → eTimeout" &&
       !ab.hiddenMarker,
     JSON.stringify(ab.rows.map((r) => r.segments.map((g) => g.text))),
   );
@@ -2135,12 +2155,12 @@ await U(
   let grip = (await handles()).find((h) => h.kind === "actions");
   check(
     "a selected state has a handle on the bottom line of its action block",
-    !!grip && Math.abs(grip.screen[1] - (await w2s(0, 40 + 30 + 190))[1]) < 1,
+    !!grip && Math.abs(grip.screen[1] - (await w2s(0, 40 + 30 + 210))[1]) < 1,
     JSON.stringify(await handles()),
   );
   await page.mouse.move(grip.screen[0] - 60 * kb, grip.screen[1]);
   check("...that grabs along the whole line", (await cursor()) === "ns-resize", await cursor());
-  await drag([grip.screen[0] - 60 * kb, grip.screen[1]], [grip.screen[0] - 60 * kb, grip.screen[1] - 96 * kb]);
+  await drag([grip.screen[0] - 60 * kb, grip.screen[1]], [grip.screen[0] - 60 * kb, grip.screen[1] - 116 * kb]);
   ab = await AB();
   let dia = await layout();
   check(
@@ -2157,7 +2177,7 @@ await U(
   );
   check(
     "...the first region band takes the room, the separator below it stays",
-    dia.regions.r1.h === 250,
+    dia.regions.r1.h === 270,
     JSON.stringify(dia.regions),
   );
   check(
@@ -2221,7 +2241,7 @@ await U(
   await page.waitForTimeout(100);
   check(
     "a double-click on the handle makes the block automatic again",
-    (await layout()).states.s2.actionsHeight === undefined && (await AB()).height === 190,
+    (await layout()).states.s2.actionsHeight === undefined && (await AB()).height === 210,
     JSON.stringify((await layout()).states.s2),
   );
   if (shots) await page.screenshot({ path: `${shots}/action-block.png` });

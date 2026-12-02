@@ -1,0 +1,67 @@
+{
+  "format": "ufsm",
+  "version": 1,
+  "name": "test_timers_app",
+  "doc": "Timers whose time the application sets beside one with a fixed duration: the machine starts and stops them as any timer; the start passes 0 ms.",
+  "declarations": {
+    "events": [
+      { "id": "ev1", "name": "eGo" },
+      { "id": "ev2", "name": "eRetry" },
+      { "id": "ev3", "name": "eTimeout" },
+      { "id": "ev4", "name": "ePoll" }
+    ],
+    "signals": [],
+    "actions": [
+      { "id": "act1", "name": "eIdle" },
+      { "id": "act2", "name": "eBusy" },
+      { "id": "act3", "name": "xBusy" },
+      { "id": "act4", "name": "give_up" },
+      { "id": "act5", "name": "poll_once" }
+    ],
+    "guards": []
+  },
+  "machine": {
+    "root": {
+      "id": "r0",
+      "name": "Root",
+      "states": [
+        { "id": "s1", "kind": "initial" },
+        { "id": "s2", "kind": "state", "name": "Idle", "entry": [{ "call": "act1" }] },
+        {
+          "id": "s3",
+          "kind": "state",
+          "name": "Busy",
+          "entry": [{ "call": "act2" }],
+          "exit": [{ "call": "act3" }],
+          "timers": [
+            { "id": "tm1", "name": "retry", "after": "app", "event": "ev2" },
+            { "id": "tm2", "name": "poll", "every": "app", "event": "ev4" },
+            { "id": "tm3", "name": "guard", "after": 5, "unit": "s", "event": "ev3" }
+          ],
+          "internal": [{ "id": "t5", "on": "ev4", "do": [{ "call": "act5" }] }]
+        }
+      ]
+    },
+    "transitions": [
+      { "id": "t1", "from": "s1", "to": "s2" },
+      { "id": "t2", "from": "s2", "to": "s3", "on": "ev1" },
+      { "id": "t3", "from": "s3", "to": "s2", "on": "ev2" },
+      { "id": "t4", "from": "s3", "to": "s2", "on": "ev3", "do": [{ "call": "act4" }] }
+    ]
+  },
+  "diagram": {
+    "paper": "A4",
+    "states": {
+      "s1": { "x": 40, "y": 110, "w": 20, "h": 20 },
+      "s2": { "x": 120, "y": 60, "w": 160, "h": 120 },
+      "s3": { "x": 470, "y": 40, "w": 260, "h": 160 }
+    },
+    "regions": {},
+    "transitions": {
+      "t1": { "route": "s" },
+      "t2": { "route": "s" },
+      "t3": { "route": "s" },
+      "t4": { "route": "s" }
+    }
+  }
+}

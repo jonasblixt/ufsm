@@ -147,6 +147,11 @@ pub trait Handler {
 }
 ```
 
+A timer whose time the application sets (`"after": "app"` or `"every": "app"`
+in the model) is started with `ms` 0: look its duration up by the timer in
+`timer_start`. One-shot or periodic stays the model's (`periodic`). See
+[backend-c.md](backend-c.md#timers).
+
 The handler runs the clock (an embassy or RTIC timer, a hardware timer, ...)
 and the application calls `machine.process(timer.event())` on expiry, from
 the context that owns the machine. With `debugInfo`, `Timer` has `name()` and

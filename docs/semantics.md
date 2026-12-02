@@ -249,6 +249,10 @@ expiry is sent like any other event.
 - A one-shot timer (`after`) expires once; a periodic one (`every`) expires
   every period until it is stopped. The machine starts it once; the
   environment re-arms it.
+- A timer whose time the application sets (`"app"`) behaves the same in every
+  respect: only its duration is the environment's. Its start passes 0 ms,
+  which no fixed duration is, and traces write `start:retry(app)` and
+  `start:poll(every app)`.
 
 **Timer order** is the states in document order, then each state's list
 order; generated code numbers timers that way, from 0.

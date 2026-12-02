@@ -230,6 +230,7 @@ export function randomModel(seed: number, opts: RandomModelOptions = {}): UfsmDo
   // which a signed 32-bit integer would get wrong.
   const rt = rng(seed * 104729 + 7);
   const pickT = <T>(xs: readonly T[]): T => xs[Math.floor(rt() * xs.length)]!;
+  const ra = rng(seed * 7919 + 3);
   let nTimer = 0;
   for (const st of opts.timers === false ? [] : states) {
     if (rt() >= 0.2) continue;
@@ -239,6 +240,13 @@ export function randomModel(seed: number, opts: RandomModelOptions = {}): UfsmDo
       const count = rt() < 0.05 ? (unit === "h" ? 1193 : 1) : 1 + Math.floor(rt() * 999);
       const base = { id: `tm${n}`, name: `k${n}`, unit, event: pickT(events).id };
       const timer: Timer = rt() < 0.5 ? { ...base, after: count } : { ...base, every: count };
+      // some timers' time is the application's ("app", started with 0 ms): drawn from a stream of their own, so the
+      // models drawn before these existed stay the same
+      if (ra() < 0.2) {
+        delete timer.unit;
+        if (timer.after !== undefined) timer.after = "app";
+        else timer.every = "app";
+      }
       (st.timers ??= []).push(timer);
     }
   }

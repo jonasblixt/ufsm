@@ -130,6 +130,11 @@ public interface IDoorHandler
 public static DoorEvent Door.TimerEvent(DoorTimer timer);
 ```
 
+A timer whose time the application sets (`"after": "app"` or `"every": "app"`
+in the model) is started with `ms` 0: look its duration up by the timer in
+`TimerStart`. One-shot or periodic stays the model's (`periodic`). See
+[backend-c.md](backend-c.md#timers).
+
 A handler can keep one `System.Threading.Timer` per timer and post the
 expiry to the thread that runs the machine. The contract, as in every
 language:

@@ -8,7 +8,7 @@
  */
 import type { ModelOptions, UfsmDocument } from "../format/model";
 import { OPTION_DEFAULTS, defined, targetSection } from "../format/options";
-import type { IrModule } from "../ir/ir";
+import type { IrModule, IrTimer } from "../ir/ir";
 import { analyzeIr, type IrAnalysis } from "../ir/analyze";
 
 export class CodegenError extends Error {
@@ -123,4 +123,13 @@ export function lines(indent: string): Lines {
     line: (depth, text) => void out.push(text === "" ? "" : `${indent.repeat(depth)}${text}`),
     text: () => `${out.join("\n")}\n`,
   };
+}
+
+/**
+ * A timer's duration for comments in generated code: `after 2000 ms`, `every 100 ms`, or `after the application's time`,
+ * `every period the application sets` for a timer whose time the application sets (started with 0 ms).
+ */
+export function timerDurationComment(t: Pick<IrTimer, "ms" | "periodic">): string {
+  if (t.ms === 0) return t.periodic ? "every period the application sets" : "after the time the application sets";
+  return `${t.periodic ? "every" : "after"} ${t.ms} ms`;
 }

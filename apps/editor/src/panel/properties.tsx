@@ -10,6 +10,7 @@ import { useLayoutEffect, useState } from "preact/hooks";
 import {
   internalTransitionLabel,
   timerText,
+  TIMER_APP,
   TIMER_UNITS,
   triggerLabel,
   vertexName,
@@ -104,12 +105,16 @@ function InternalProps({ index, t, ops }: { index: DocIndex; t: InternalTransiti
 function TimerProps({ index, t, ops }: { index: DocIndex; t: Timer; ops: PanelOps }) {
   const count = t.after ?? t.every ?? 1;
   const kind = t.every !== undefined ? "every" : "after";
+  const unit = t.unit ?? "s";
   const countProblem = (v: string): string | undefined =>
-    /^\s*\d+\s*$/.test(v) ? timerDurationProblem(Number(v), t.unit) : "A whole number from 1 up is needed.";
-  const pickUnit = (unit: TimerUnit): void => {
-    const problem = timerDurationProblem(count, unit);
-    if (problem) ops.say(`${count} ${unit}: ${problem}`);
-    else ops.edit((d) => setTimer(d, t.id, { unit }));
+    /^\s*\d+\s*$/.test(v) ? timerDurationProblem(Number(v), unit) : "A whole number from 1 up is needed.";
+  // the unit list's last choice is "set by the application": the count goes, and comes back as 1 of a picked unit
+  const pickUnit = (picked: TimerUnit | typeof TIMER_APP): void => {
+    if (picked === TIMER_APP) return void ops.edit((d) => setTimer(d, t.id, { count: TIMER_APP }));
+    if (count === TIMER_APP) return void ops.edit((d) => setTimer(d, t.id, { count: 1, unit: picked }));
+    const problem = timerDurationProblem(count, picked);
+    if (problem) ops.say(`${count} ${picked}: ${problem}`);
+    else ops.edit((d) => setTimer(d, t.id, { unit: picked }));
   };
   return (
     <details class="internal">
@@ -140,19 +145,27 @@ function TimerProps({ index, t, ops }: { index: DocIndex; t: Timer; ops: PanelOp
               <option value="after">after</option>
               <option value="every">every</option>
             </select>
-            <TextInput
-              cls="text count"
-              label="Duration"
-              value={String(count)}
-              validate={countProblem}
-              onCommit={(v) => ops.edit((d) => setTimer(d, t.id, { count: Number(v) }))}
-            />
-            <select aria-label="Unit" value={t.unit} onChange={(e) => pickUnit(e.currentTarget.value as TimerUnit)}>
+            {count !== TIMER_APP && (
+              <TextInput
+                cls="text count"
+                label="Duration"
+                value={String(count)}
+                validate={countProblem}
+                onCommit={(v) => ops.edit((d) => setTimer(d, t.id, { count: Number(v) }))}
+              />
+            )}
+            <select
+              aria-label="Unit"
+              value={count === TIMER_APP ? TIMER_APP : unit}
+              title={count === TIMER_APP ? "The application sets the time: the start passes 0 ms" : undefined}
+              onChange={(e) => pickUnit(e.currentTarget.value as TimerUnit | typeof TIMER_APP)}
+            >
               {TIMER_UNITS.map((u) => (
                 <option key={u} value={u}>
                   {u}
                 </option>
               ))}
+              <option value={TIMER_APP}>set by the application</option>
             </select>
           </span>
         </Field>

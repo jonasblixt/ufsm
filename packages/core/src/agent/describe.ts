@@ -7,7 +7,7 @@
  * agent reads it more easily and in fewer tokens than the file itself; every line names ids, which every command takes.
  */
 import type { Diagnostic } from "../check/diagnostic";
-import type { Id, Region, UfsmDocument, Vertex } from "../format/model";
+import { isAppTimer, type Id, type Region, type UfsmDocument, type Vertex } from "../format/model";
 import { OPTION_DEFAULTS, OPTION_KEYS, selectedTarget } from "../format/options";
 import { declName, type DocIndex } from "../model/doc-index";
 import { actionLabel, internalTransitionLabel, transitionLabel } from "../model/labels";
@@ -44,7 +44,7 @@ function vertexLine(index: DocIndex, v: Vertex, layout: boolean): string {
     for (const t of v.internal ?? []) parts.push(`internal ${t.id}: ${internalTransitionLabel(index, t)}`);
     for (const t of v.timers ?? [])
       parts.push(
-        `timer ${t.name} (${t.id}): ${t.every !== undefined ? `every ${t.every}` : `after ${t.after}`} ${t.unit} -> ${declName(index, t.event)}`,
+        `timer ${t.name} (${t.id}): ${t.every !== undefined ? "every" : "after"} ${isAppTimer(t) ? "app (the application sets the time)" : `${t.every ?? t.after} ${t.unit}`} -> ${declName(index, t.event)}`,
       );
   }
   return parts.join("  ");

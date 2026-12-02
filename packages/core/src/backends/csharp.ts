@@ -36,6 +36,7 @@ import {
   type Lines,
   type Prepared,
   type Printed,
+  timerDurationComment,
 } from "./common";
 
 export interface CsharpOptions extends CommonOptions {
@@ -474,7 +475,7 @@ function csTypes(ctx: CsContext, w: Lines, d: number): void {
       "Timers: started when their state is entered, stopped when it is left.",
       ir.timers.map((t, i) => [
         timerConst[i]!,
-        `Timer <c>${xml(t.name)}</c>: ${t.periodic ? "every" : "after"} ${t.ms} ms, then <c>${xml(ir.events[t.event]!.name)}</c>.`,
+        `Timer <c>${xml(t.name)}</c>: ${timerDurationComment(t)}, then <c>${xml(ir.events[t.event]!.name)}</c>.`,
       ]),
     );
   if (trace) {
@@ -525,7 +526,12 @@ function csHandler(ctx: CsContext, w: Lines, d: number): void {
       line(d + 1, "/// Reset() and Process(): must not block or call the machine.");
       line(d + 1, "/// </summary>");
       line(d + 1, '/// <param name="timer">The timer.</param>');
-      line(d + 1, '/// <param name="ms">Its duration in milliseconds.</param>');
+      line(
+        d + 1,
+        ctx.hasAppTimers
+          ? '/// <param name="ms">Its duration in milliseconds; 0 for a timer whose time the application sets.</param>'
+          : '/// <param name="ms">Its duration in milliseconds.</param>',
+      );
       line(d + 1, '/// <param name="periodic">Whether it repeats.</param>');
       line(d + 1, `void TimerStart(${timerT} timer, uint ms, bool periodic);`);
     });

@@ -10,7 +10,7 @@
  * each reset or event with the guard values changed since the step before, its calls as `expect` (or its `error`), and
  * the innermost active states as `active`. replayTrace runs such a trace on a machine and reports what differs.
  */
-import type { Id, UfsmDocument } from "../format/model";
+import { timerMsText, type Id, type UfsmDocument } from "../format/model";
 import { indexV1 } from "../model/doc-index";
 import { internalTransitionLabel } from "../model/labels";
 import { behaviourOptions } from "../format/options";
@@ -74,7 +74,7 @@ function run(doc: UfsmDocument, steps: readonly SimStep[], opts: SimulateOptions
       case "emit":
         return `   emit  ${e.signal}`;
       case "timer-start":
-        return `   start ${e.timer} (${e.periodic ? "every " : ""}${e.ms} ms)`;
+        return `   start ${e.timer} (${e.periodic ? "every " : ""}${timerMsText(e.ms)})`;
       case "timer-stop":
         return `   stop  ${e.timer}`;
       case "terminate":
