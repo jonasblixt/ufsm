@@ -301,7 +301,16 @@ tested behaviour (unit tests, traces of the editor model, headless browser check
       browser); every sheet at once (one file per sheet, or a multi-page PDF); a "colors as the editor" choice; text as
       outlines or embedded fonts (today the viewer's fonts: monospace advances other than the editor's widen or narrow
       action lines a little); export from the CLI (needs a text measure without a canvas)
-- [ ] E7 Polish: export PDF/print, Tauri hardening (CSP; dialog-picked paths only is done: fs plugin, 2026-10-10),
+- [x] Print (Jonas 2026-12-02, decisions log): File › Print… sends every sheet of the machine to the system's print
+      dialog, one page each (the SVG export's drawing with the frame, on white paper, as images in `#print-root`; print
+      media shows nothing else), `@page` at the model's paper size without margins, scaled to fit other paper; the
+      shell's `print_window` opens the dialog; PDF through the dialog's own "save as PDF" (2026-12-02)
+- [ ] Print follow-ups: Jonas to try it in `npm run dev` (WebView2's dialog: pages, a real printer with A4 paper, Save
+      as PDF); macOS and Linux not tried (the shell prints natively there: WKWebView and WebKitGTK may ignore `@page`
+      size, so pick landscape in the dialog; on macOS the pages stay in the window until the next print); no key
+      (Ctrl+P is the search, as in VS Code); print only the sheet shown or a selection?; `ufsm export` to PDF from the
+      CLI; a CSP later must allow `img-src blob:`
+- [ ] E7 Polish: Tauri hardening (CSP; dialog-picked paths only is done: fs plugin, 2026-10-10),
       autosave/recovery
 - [x] Updates after VS Code (decisions log 2026-10-14): tauri-plugin-updater behind the shell's `update_*` commands,
       `latest.json` from the newest GitHub release, checked 10 s after start and every 6 h (`updates: "auto"`) or only on
@@ -589,6 +598,9 @@ Goal (Jonas): an experience like SolidCraft's MCP, and diagrams that agents draw
   font, so a label near the edge can be reported a little early or late. test_external_transitions has one such
   finding (t6's label past the right edge; the converted file stays as it is). The title block is drawn under the diagram, so a state over it hides it
   (and gets a `title-block` warning).
+- Print: the dialog's own options decide the rest (Chromium's "Background graphics" does not matter: the pages are
+  images). A theme whose state fill differs from its paper prints states tinted; only colors equal to the theme's
+  paper turn white.
 
 ## 9. Handy facts
 - Old generator CLI: `ufsm-generate c --sq_length 16 <model> <outdir>` (subcommand before positionals). Run without installing by stubbing `importlib.metadata.version`.

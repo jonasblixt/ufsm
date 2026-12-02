@@ -3800,6 +3800,57 @@ await page.evaluate(() => localStorage.removeItem("ufsm.searchRecent"));
   check("...and says so", /Exported dimmer\.svg/.test(await U("status")), await U("status"));
   await page.locator("input.export-frame").check();
   check("ticking it in Settings includes the frame again", !/exportFrame/.test(await U("settings")));
+
+  // File › Print: one page per sheet in the print root, the only thing print media shows
+  const job = await U("printJob");
+  check(
+    "a print job is the A3 sheet with its frame, on white paper",
+    job.width === 1190 &&
+      job.height === 842 &&
+      job.pages.length === 1 &&
+      /viewBox="0 0 2380 1684"/.test(job.pages[0]) &&
+      /<rect x="0" y="0" width="2380" height="1684" fill="#ffffff"\/>/.test(job.pages[0]),
+    JSON.stringify([job.width, job.height, job.pages.length]),
+  );
+  await page.evaluate(() => {
+    window.__printed = 0;
+    window.print = () => void window.__printed++;
+  });
+  await page.click(".menu-label >> text=File");
+  await page.click('.menu-item:has-text("Print…")');
+  await page.waitForFunction(() => window.__printed === 1);
+  const mounted = () =>
+    page.evaluate(() => {
+      const root = document.getElementById("print-root");
+      const shown = (e) => getComputedStyle(e).display !== "none";
+      const img = root.querySelector("img.print-page");
+      return {
+        pages: root.querySelectorAll("img.print-page").length,
+        loaded: img ? [img.naturalWidth, img.naturalHeight] : null,
+        box: img ? [img.getBoundingClientRect().width, img.getBoundingClientRect().height] : null,
+        page: root.querySelector("style")?.textContent ?? null,
+        root: shown(root),
+        window: [...document.body.children].filter((e) => e !== root && shown(e)).length,
+      };
+    });
+  const onScreen = await mounted();
+  check(
+    "File › Print… opens the print dialog with the page loaded, asking for the model's paper",
+    onScreen.pages === 1 && onScreen.loaded?.[0] > 0 && onScreen.page === "@page { size: 1190pt 842pt; margin: 0; }",
+    JSON.stringify(onScreen),
+  );
+  check("...the pages do not show in the window", !onScreen.root && onScreen.window > 0, JSON.stringify(onScreen));
+  await page.emulateMedia({ media: "print" });
+  const onPaper = await mounted();
+  check(
+    "...and are all that print media shows, as wide as the page and no taller",
+    onPaper.root && onPaper.window === 0 && onPaper.box[0] > 1300 && onPaper.box[1] > 0 && onPaper.box[1] <= 900,
+    JSON.stringify(onPaper),
+  );
+  if (shots) writeFileSync(`${shots}/print.pdf`, await page.pdf({ preferCSSPageSize: true }));
+  await page.emulateMedia({ media: "screen" });
+  await page.evaluate(() => window.dispatchEvent(new Event("afterprint")));
+  check("...taken out again when the dialog closes", (await mounted()).pages === 0);
   await U(
     "closeTab",
     (await U("tabs")).findIndex((t) => t.active),

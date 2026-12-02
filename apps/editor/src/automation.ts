@@ -38,6 +38,8 @@ export function installAutomation(app: App): void {
       serialize: () => (ws.active ? serializeV1(ws.active.history.current) : undefined),
       /** The sheet shown as File › Export SVG writes it (`frame` defaults to the setting). */
       exportSvg: (frame?: boolean) => app.files.sheetSvg(frame),
+      /** The active machine as File › Print lays it out: the page size in pt and one SVG per sheet. */
+      printJob: () => app.files.printJob(),
       /** Run an MCP tool on the editor's agent host, as `ufsm mcp` does through the shell (no channel needed). */
       agentCall: (name: string, args: Record<string, unknown> = {}) => app.agents.run(name, args),
       /** The armed tool ("select" when none). */

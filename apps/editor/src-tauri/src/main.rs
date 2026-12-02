@@ -223,6 +223,13 @@ fn write_generated(
     Ok(Generated::Written { dir: shown })
 }
 
+/// File › Print: the system's print dialog on the window's contents (the editor has laid its pages out for print
+/// media). Through the shell because WKWebView has no `window.print()`; on Windows this runs the webview's own.
+#[tauri::command]
+fn print_window(window: tauri::WebviewWindow) -> Result<(), String> {
+    window.print().map_err(|e| e.to_string())
+}
+
 // ---------------------------------------------------------------- updates
 //
 // The editor checks the `latest.json` of the newest GitHub release (`plugins.updater` in tauri.conf.json), downloads
@@ -378,6 +385,7 @@ fn main() {
             add_recent,
             forget_recent,
             open_recent,
+            print_window,
             agents::agents_start,
             agents::agents_stop,
             agents::agents_reply

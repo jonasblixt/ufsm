@@ -2226,3 +2226,41 @@ button.problem:not(:disabled):hover {
 .note-edit::placeholder {
   color: var(--fg4);
 }
+
+/* ================================================================ printing */
+
+/* File › Print (print.ts): paper shows the pages in the print root, one sheet each, and nothing of the window. A page
+   is as wide as the paper and never taller, so a sheet is scaled to fit paper of another size or shape. */
+.print-root {
+  display: none;
+}
+
+@media print {
+  html,
+  body {
+    display: block;
+    height: auto;
+    background: none;
+  }
+
+  body > :not(.print-root) {
+    display: none !important;
+  }
+
+  .print-root {
+    display: block;
+  }
+
+  .print-page {
+    display: block;
+    width: 100%;
+    height: auto;
+    max-height: 100vh;
+    object-fit: contain;
+    break-after: page;
+  }
+
+  .print-page:last-child {
+    break-after: auto;
+  }
+}

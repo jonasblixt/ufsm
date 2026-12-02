@@ -885,3 +885,14 @@ Measured over the 21 valid legacy models (864 KB):
   why not; a refused target leaves the preview equal to the document at drag start. No change to editor.ufsm. Agent:
   `transition.set {from, to}`. Tests in create.test.ts, agent.test.ts and the editor's workspace.test.ts. Not run: the
   browser check (no Playwright on this machine; no checks added to it) and the real UI.
+- 2026-12-02 Print (Jonas: "New feature: Print"). `print.ts`: `printJob` (page size in pt from the paper, one
+  `sheetSvg` per sheet with the frame and `paper: PRINT_PAPER`), `pageCss`, `mountPrintJob` (a `<style>` with the
+  `@page` rule and one `<img class="print-page">` per sheet from blob URLs, decoded before the dialog opens).
+  `sheetSvg` got `paper` (replaces the theme's paper and every canvas color equal to it). style.css: `.print-root`
+  hidden on screen, alone in print media; a page is 100% wide, at most 100vh high, `object-fit: contain`. files.ts
+  `print()`/`printJob()`, pages removed on `afterprint` (not on macOS, where the shell prints), command `print` in
+  the File menu, `window.ufsm.printJob()`, shell command `print_window` (`WebviewWindow::print`). Checked with
+  headless Edge `--print-to-pdf` on a page built from the real stylesheet and canvas.ufsm's job: 26 sheets give 26
+  pages at 1684 x 1190 pt (A2), vector with text, and 26 pages on Tabloid landscape and A4 portrait (scaled, centred).
+  Tests: print 3; browser check: 5 for print. The browser check ran on this machine (Playwright and Chromium in a
+  scratch folder): 500 pass, 0 fail, which is also the first run of M-SPLIT's region select and split checks.
