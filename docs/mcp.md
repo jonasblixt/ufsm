@@ -53,8 +53,9 @@ its own lines to stdout, which carries the protocol (`npm run ufsm -- mcp setup`
 - **Editor**: when the editor runs with **Settings › Agents › Let AI agents connect** on, the server works on the
   editor's active tab. You see every change as it happens, each batch is one undo step and selects what it created
   or changed (switching to their sheet when none is on the one shown, never while you are dragging or typing), the
-  status line says what the agent did, the status bar shows "Agent" while one is connected, and `inspect_machine`
-  tells the agent what you have selected. An agent cannot save over a file that is open in another tab. Models the agent opens or saves by
+  status line says what the agent did, the status bar shows a green dot and "MCP" while one is connected, and `inspect_machine`
+  tells the agent what you have selected. The dot pulses while an agent works and may change the machine (see
+  [Working at the same time](#working-at-the-same-time)), and blinks quickly while a call runs. An agent cannot save over a file that is open in another tab. Models the agent opens or saves by
   path become files the editor may save again, as if you had picked them in a dialog. Generated code goes only into
   the model's folder or below it.
 - **Headless**: without a listening editor, the machine lives in the server until `save`. Undo keeps the last 100
@@ -77,6 +78,7 @@ never uses the editor, and `--connect PORT` uses only the editor.
 | `compare` | The open machine against another version of it (`path`: a `.ufsm` file; `git`: a revision of |
 | | the machine's own file, or of `path`'s): model changes first, then documentation, then drawing changes, |
 | | and a summary. Read-only. |
+| `begin_work`, `end_work` | The agent says that it starts a piece of work (`what`: a few words for the status line) and that it is done; the editor shows an agent as working between the two. |
 | `find_commands` | The edit commands and their parameters (`detail: true` adds each one's JSON Schema). |
 | `batch` | Runs edit commands as one undo step, all or nothing. The reply lists what each step did and the findings the batch added. `dry_run` keeps nothing. |
 | `call_command` | One edit command. |
@@ -86,6 +88,23 @@ never uses the editor, and `--connect PORT` uses only the editor.
 | `undo`, `redo` | One change (a batch is one change). |
 | `new_machine`, `open`, `save` | Files. Save writes canonical v1, and a converted v0 file must be saved under a new name. |
 | `generate` | Code for the machine's target or a given one, into `out`, else the target's configured folder, else the model's folder. It never replaces a file uFSM did not generate. `preview` returns the code instead. |
+
+### Working at the same time
+
+In the editor you and the agent work on the same machine. Two things keep that safe:
+
+- **You see when the agent works.** The status bar's dot pulses from the agent's `begin_work` (the status line says
+  what it works on, and so does the marker's tooltip) until its `end_work`. An agent that leaves out `begin_work`
+  counts as working from its first call of any tool. The work also ends when the agent disconnects, and when it has
+  called nothing for two minutes (it was interrupted, or forgot `end_work`). A steady dot means no agent is about to
+  change anything.
+- **The agent learns what you changed.** When you edit the machine, undo something or switch tabs between two of the
+  agent's calls, its next reply ends with a note listing what changed (as `compare` words it). A call that would edit
+  the machine (`batch`, `call_command`, `undo`, `redo`) is not run that time: the agent's ids and positions may be
+  out of date, and its `undo` would take back your change instead of its own. It is told to look again and send the
+  call again. Nothing of yours is lost either way: every batch is one undo step.
+
+Headless there is no user: the two tools answer and nothing else happens.
 
 ### compare
 

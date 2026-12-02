@@ -42,6 +42,8 @@ export function installAutomation(app: App): void {
       printJob: () => app.files.printJob(),
       /** Run an MCP tool on the editor's agent host, as `ufsm mcp` does through the shell (no channel needed). */
       agentCall: (name: string, args: Record<string, unknown> = {}) => app.agents.run(name, args),
+      /** What the agent said it works on (begin_work; "" when it only called tools), undefined when none works. */
+      agentWorking: () => app.agents.working?.what,
       /** The armed tool ("select" when none). */
       tool: () => app.tools.tool,
       /** Pick a tool as a palette click does. */

@@ -608,6 +608,107 @@ describe("agent tools", () => {
     assert.equal((await callTool(host, "screenshot")).isError, true, "a host without a renderer says so");
   });
 
+  it("begin_work and end_work reach a host that shows them, and answer on one that does not", async () => {
+    const said: string[] = [];
+    class Shown extends MemoryHost {
+      beginWork(what: string) {
+        said.push(`begin ${what}`);
+      }
+      endWork() {
+        said.push("end");
+      }
+    }
+    const host = new Shown();
+    assert.equal((await callTool(host, "begin_work", { what: "adding the fault states" })).isError, undefined);
+    assert.equal((await callTool(host, "end_work")).isError, undefined);
+    assert.deepEqual(said, ["begin adding the fault states", "end"]);
+    assert.equal((await callTool(host, "begin_work", {})).isError, true, "what is required");
+    const plain = new MemoryHost();
+    assert.equal((await callTool(plain, "begin_work", { what: "x" })).isError, undefined);
+    assert.equal((await callTool(plain, "end_work")).isError, undefined);
+  });
+
+  it("what the user changed between two calls is told once, and an edit sent without knowing it is refused", async () => {
+    // a host with a user: it remembers the machine as each call left it, as the editor does
+    class Shared extends MemoryHost {
+      seen: { doc: UfsmDocument | undefined } | undefined;
+      userChange() {
+        const was = this.seen;
+        this.seen = undefined;
+        return was?.doc && was.doc !== this.m?.doc ? ({ kind: "edited", before: was.doc } as const) : undefined;
+      }
+      async call(name: string, args: Record<string, unknown> = {}) {
+        const r = await callTool(this, name, args);
+        this.seen = { doc: this.m?.doc };
+        return r;
+      }
+      user(recipe: (doc: UfsmDocument) => void) {
+        const work = structuredClone(this.m!.doc);
+        recipe(work);
+        this.m = { ...this.m!, doc: work };
+      }
+    }
+    const all = (r: { content: unknown[] }) => r.content.map((c) => (c as { text?: string }).text ?? "").join("\n");
+    const host = new Shared();
+    host.m = { doc: dimmer(), dirty: false };
+    assert.doesNotMatch(all(await host.call("inspect_machine")), /the user changed/, "nothing to tell at first");
+    const add = { commands: [{ command: "state.add", params: { name: "Fault", below: "Off" } }] };
+
+    host.user((doc) => runSteps(doc, [{ command: "state.set", params: { state: "Off", name: "Standby" } }]));
+    const refused = await host.call("batch", add);
+    assert.equal(refused.isError, true);
+    assert.match(all(refused), /batch was not run, nothing was changed/);
+    assert.match(all(refused), /the user changed the machine since your last call \(the model too\)/);
+    assert.match(all(refused), /Standby/, "it says what changed");
+    assert.equal(indexV1(host.m.doc).vertices.size, indexV1(dimmer()).vertices.size, "nothing was added");
+    const again = await host.call("batch", {
+      commands: [{ command: "state.add", params: { name: "Fault", below: "Standby" } }],
+    });
+    assert.equal(again.isError, undefined, "told once: the call runs when sent again");
+    assert.doesNotMatch(all(again), /the user changed/);
+
+    // a call that only reads runs, with the note after its own reply
+    const nudge = (doc: UfsmDocument) =>
+      void runSteps(doc, [{ command: "vertex.move", params: { vertex: "Fault", dx: 40 } }]);
+    host.user(nudge);
+    const read = await host.call("inspect_machine");
+    assert.equal(read.isError, undefined);
+    assert.match((read.content[0] as { text: string }).text, /^machine "dimmer"/);
+    assert.match(all(read), /the user changed the machine since your last call \(the drawing only\)/);
+
+    // a dry run changes nothing, so it runs; undo would take back the user's change, so it does not
+    host.user(nudge);
+    assert.equal(
+      (await host.call("batch", { commands: [{ command: "state.add", params: { name: "Spare" } }], dry_run: true }))
+        .isError,
+      undefined,
+    );
+    host.user(nudge);
+    const undo = await host.call("undo");
+    assert.equal(undo.isError, true);
+    assert.match(all(undo), /would now undo or redo the user's change/);
+
+    // an edit the user took back leaves nothing to tell
+    host.user(() => {});
+    const same = await host.call("call_command", { id: "vertex.move", params: { vertex: "Fault", dx: 10 } });
+    assert.equal(same.isError, undefined);
+
+    // another machine made current
+    class Tabs extends MemoryHost {
+      userChange() {
+        return { kind: "switched" } as const;
+      }
+    }
+    const tabs = new Tabs();
+    tabs.m = { doc: dimmer(), path: "/x/dimmer.ufsm", dirty: false };
+    const switched = await callTool(tabs, "batch", add);
+    assert.equal(switched.isError, true);
+    assert.match(
+      all(switched),
+      /made another machine the current one since your last call: "dimmer" \(file \/x\/dimmer.ufsm\)/,
+    );
+  });
+
   it("every tool has a closed input schema and a title", () => {
     for (const t of AGENT_TOOLS) {
       assert.equal((t.inputSchema as { additionalProperties?: boolean }).additionalProperties, false, t.name);

@@ -3960,6 +3960,15 @@ await page.evaluate(() => localStorage.removeItem("ufsm.searchRecent"));
   await U("select", [off]);
   const seen = text(await U("agentCall", "inspect_machine"));
   check(
+    "agent: the marker blinks after a call",
+    (await page.locator("#agents-status.busy").count()) === 1 &&
+      (await page.locator("#agents-status").textContent()).trim() === "MCP",
+  );
+  await page.waitForFunction(() => !document.getElementById("agents-status").classList.contains("busy"), null, {
+    timeout: 5000,
+  });
+  check("agent: the marker stops blinking when the calls are over", true);
+  check(
     "agent: inspect_machine sees the editor's machine and the user's selection",
     /machine "lamp"/.test(seen) && /selected in the editor: Off/.test(seen) && /mode: the uFSM editor/.test(seen),
     seen,
@@ -3981,6 +3990,38 @@ await page.evaluate(() => localStorage.removeItem("ufsm.searchRecent"));
   if (shots) writeFileSync(`${shots}/agent-screenshot.png`, Buffer.from(img.data, "base64"));
   const sim = text(await U("agentCall", "simulate", { events: ["eSwitch"] }));
   check("agent: simulate runs the editor's machine", /active: On/.test(sim), sim);
+  check("agent: any call marks the agent as working", (await U("agentWorking")) === "");
+  const begun = await U("agentCall", "begin_work", { what: "adding a state" });
+  check(
+    "agent: begin_work says what the agent works on (marker, status line)",
+    !begun.isError &&
+      (await U("agentWorking")) === "adding a state" &&
+      (await page.locator("#agents-status.working").count()) === 1 &&
+      /Agent: working on: adding a state/.test(await U("status")),
+    text(begun),
+  );
+  await U("redo"); // the user changes the machine while the agent works (Off's entry actions come back)
+  const setEntry = { id: "state.set", params: { state: "Off", entry: ["lamp_off"] } };
+  const stale = await U("agentCall", "call_command", setEntry);
+  check(
+    "agent: an edit sent after the user's own change is refused once and says what the user changed",
+    stale.isError === true &&
+      /nothing was changed/.test(text(stale)) &&
+      /the user changed the machine since your last call/.test(text(stale)) &&
+      /dim/.test(text(stale)) &&
+      /"dim"/.test(await U("serialize")),
+    text(stale),
+  );
+  const retried = await U("agentCall", "call_command", setEntry);
+  check("agent: ...and runs when sent again", !retried.isError, text(retried));
+  const ended = await U("agentCall", "end_work");
+  check(
+    "agent: end_work ends the work",
+    !ended.isError &&
+      (await U("agentWorking")) === undefined &&
+      (await page.locator("#agents-status.working").count()) === 0,
+    text(ended),
+  );
 
   // A save over a file open in another tab. The browser build keeps no paths, so the controller runs here on a small
   // workspace whose tabs have paths (bundled on its own, with the same stubs); its files only record the save.

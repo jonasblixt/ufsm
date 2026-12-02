@@ -6,7 +6,12 @@
  * forwards each tool call here; it runs on the active machine through the same core functions the headless server uses
  * (`callTool` from @ufsm/core/agent), so an agent's batch is one undo step in the open tab, drawn at once, and the user
  * can undo it. The status line says what the agent did, and what a batch created or changed is selected. The status
- * bar shows a marker while an agent is connected.
+ * bar shows a marker ("MCP" with a green dot) while an agent is connected; the dot blinks while a call runs.
+ *
+ * An agent is "working" from its first call (or begin_work, which also says what on) until end_work, until no call
+ * came for WORK_IDLE_MS, or until the last agent disconnects: the marker pulses meanwhile, so the user knows the
+ * machine may change. What the user changes between two calls anyway is told to the agent with its next reply, and an
+ * edit sent without having seen it is refused once (core's userChangeNote).
  */
 import { UFSM_VERSION, type Id, type Region, type UfsmDocument } from "@ufsm/core";
 import { annotationSheet, isAnnotation, sheetOfVertex } from "@ufsm/core/diagram";
@@ -35,6 +40,13 @@ export interface AgentController {
   readonly error: string | undefined;
   /** Requests answered since the start. */
   readonly calls: number;
+  /** Requests being answered now (the status bar's marker blinks while there are any, and briefly after each). */
+  readonly running: number;
+  /**
+   * An agent is in the middle of a piece of work and may change the machine: `what` is what begin_work said (empty
+   * when the agent only called tools). Undefined when no agent works.
+   */
+  readonly working: { readonly what: string } | undefined;
   /** Agents connected now (past the shell's token check). */
   readonly clients: number;
   /** Start or stop listening (the setting changed, or settings were read at start). */
@@ -83,13 +95,21 @@ export function saveConflict(
   );
 }
 
+/** An agent that called nothing for this long is taken to be done (it was interrupted, or forgot end_work). */
+export const WORK_IDLE_MS = 120_000;
+
 export function createAgentController(app: App): AgentController {
   const ws = app.ws;
   let listening = false;
   let port: number | undefined;
   let error: string | undefined;
   let calls = 0;
+  let running = 0;
   let clients = 0;
+  let working: { what: string } | undefined;
+  let idle: number | undefined;
+  /** The machine as the agent's last call left it: what the user did since is told with the next reply. */
+  let seen: { session: DocSession | undefined; doc: UfsmDocument | undefined } | undefined;
   /** The shell's events listened to (a failed attach is tried again at the next start, without listening twice). */
   const attached = { requests: false, clients: false };
   /** What the setting asks for last, and the calls of setEnabled in order (each waits for the one before). */
@@ -154,8 +174,44 @@ export function createAgentController(app: App): AgentController {
     ws.select(bySheet.get(sheet)!);
   };
 
+  const stopIdle = (): void => {
+    if (idle !== undefined) window.clearTimeout(idle);
+    idle = undefined;
+  };
+
+  /** No agent works any more (end_work, the idle time, the last agent gone, the channel stopped). */
+  const endWork = (): void => {
+    stopIdle();
+    if (!working) return;
+    working = undefined;
+    ws.changed("shell");
+  };
+
+  /** The idle time starts over (after every call; never while one runs). */
+  const restartIdle = (): void => {
+    stopIdle();
+    if (working && running === 0) idle = window.setTimeout(endWork, WORK_IDLE_MS);
+  };
+
+  const remember = (): void => {
+    const d = ws.active;
+    seen = { session: d, doc: d?.history.current };
+  };
+
   const host: AgentHost = {
     mode: "app",
+    userChange: () => {
+      const was = seen;
+      seen = undefined; // told once; the call's end remembers the machine again
+      if (!was) return undefined;
+      const d = ws.active;
+      if (d !== was.session) return { kind: "switched" };
+      return d && was.doc && d.history.current !== was.doc ? { kind: "edited", before: was.doc } : undefined;
+    },
+    beginWork: (what) => {
+      working = { what };
+    },
+    endWork,
     current: (): AgentMachine | undefined => {
       const d = ws.active;
       if (!d) return undefined;
@@ -220,9 +276,25 @@ export function createAgentController(app: App): AgentController {
   };
 
   const run = async (name: string, args: Record<string, unknown>): Promise<ToolResult> => {
-    const result = await callTool(host, name, args);
+    running++;
+    stopIdle();
+    if (name !== "end_work") working ??= { what: "" }; // any call starts the work when begin_work was left out
+    ws.changed("shell");
+    let result: ToolResult;
+    try {
+      result = await callTool(host, name, args);
+    } finally {
+      running--;
+      remember();
+      restartIdle();
+    }
     calls++;
-    const what = describeCall(name, args);
+    const what =
+      name === "begin_work"
+        ? `working on: ${String(args["what"] ?? "")}`
+        : name === "end_work"
+          ? "done"
+          : describeCall(name, args);
     ws.say(result.isError ? `Agent: ${what} failed: ${firstLine(result)}` : `Agent: ${what}`);
     return result;
   };
@@ -260,6 +332,10 @@ export function createAgentController(app: App): AgentController {
   const setClients = (n: number): void => {
     if (n === clients) return;
     clients = n;
+    if (n === 0) {
+      endWork();
+      seen = undefined; // the next agent starts without a picture of the machine
+    }
     ws.changed("shell");
   };
 
@@ -283,6 +359,8 @@ export function createAgentController(app: App): AgentController {
         listening = false;
         port = undefined;
         clients = 0; // the shell closed every connection (their last events may still come)
+        endWork();
+        seen = undefined;
       }
     } catch (e) {
       listening = false;
@@ -305,6 +383,12 @@ export function createAgentController(app: App): AgentController {
     },
     get calls() {
       return calls;
+    },
+    get running() {
+      return running;
+    },
+    get working() {
+      return working;
     },
     get clients() {
       return clients;

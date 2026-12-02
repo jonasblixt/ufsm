@@ -19,9 +19,12 @@ sheet is not done. Read `style-guide.md` (skill_reference `{"file": "style-guide
    happy path: the sequence of states the machine goes through in normal use. It becomes the main line of the
    drawing. Use a composite state wherever several states share a reaction (one transition `eOff` from `On`
    replaces one from each of its children).
-2. **Open or start.** Call `open` with a path, or `new_machine`, then `inspect_machine`.
+2. **Open or start.** Call `open` with a path, or `new_machine`, then `inspect_machine`. Before the first change,
+   say what you are about to do: `begin_work` (see "Working beside the user").
 3. **Build the behaviour in a few batches, one region at a time.** For each region, add its initial state first, then
-   the states in happy-path order, then the transitions, timers and internal transitions. Don't spend effort on
+   the states in happy-path order, then the transitions, timers and internal transitions. When a state gets several
+   regions, decide as you add them whether they stand under each other or side by side (`region.add` with `side`,
+   style guide rule 8): the layout keeps that arrangement, and no command changes it afterwards. Don't spend effort on
    positions: step 5 replaces them. Until then the batch replies list many readability warnings (lines through
    states, labels over states, a composite grown over its neighbour); ignore those, but fix every **error** at once:
    an error means the machine cannot run or generate code.
@@ -49,6 +52,26 @@ sheet is not done. Read `style-guide.md` (skill_reference `{"file": "style-guide
    look at a screenshot. Replay the trace.
 9. **Save** (`save`), and `generate` when asked. When a person changes the drawing afterwards, `compare` it with the
    version you made (`{"git": "HEAD~1"}` or a path): it lists what they changed, behaviour first; learn from it.
+10. **Say that you are done**: `end_work`, before your final answer.
+
+## Working beside the user
+
+In the editor (`inspect_machine` ends with `mode: the uFSM editor`) the user watches the machine while you change
+it, and can change it too. Two rules keep you out of each other's way:
+
+- **Say when you work.** Call `begin_work {"what": "adding the fault states"}` before the first change of a piece of
+  work, with a few words the user will read, and `end_work` when it is done. The editor shows that an agent is
+  working from one to the other, so the user leaves the machine alone. Call `end_work` every time you hand over to
+  the user: before your final answer, before a question you wait for an answer to, and after a failure you stop at.
+  Call `begin_work` again when you go on. Never leave work open while you wait for the user.
+- **The user's changes stand.** When the user changed the machine between two of your calls, the next reply ends
+  with `note: the user changed the machine since your last call` and lists what changed; a call that edits
+  (`batch`, `call_command`, `undo`, `redo`) is not run that time. Run `inspect_machine`, work out your commands
+  again from what is there now (ids, names and boxes may differ), and send them. Do not put back what the user
+  changed, and do not `undo` to get your own state back: it would undo their change. When their change conflicts
+  with what you were asked to do, `end_work` and ask.
+
+Headless, both tools answer and nothing is shown; call them all the same.
 
 ## Commands
 
@@ -79,24 +102,33 @@ sheet is not done. Read `style-guide.md` (skill_reference `{"file": "style-guide
   (absolute, on the sheet). With neither, a vertex goes right of the region's last vertex. `in` names the region (a
   state with no regions gets one).
 - `state.set` changes a state's name or its entry and exit actions. `internal.add` adds a reaction that does not
-  leave the state. `timer.add` adds a timer that starts on entry and sends its event: `after` or `every` a number
-  with `unit`, or `"app"` when the application sets the time (no unit). `delete` removes elements with their
-  contents.
-- `region.set` names a region, puts it on a sheet of its own (`own_sheet`) or sets the size of its band among
-  orthogonal regions (`height`, `width`). `region.add` stacks regions by default; `"side"` (`below`, `above`, `right`, `left`) puts the new one
-  along that edge of the state, next to all the others, and `"beside": "<region>"` splits that one region instead
-  (the new one takes its half on that side), which lets wide, low regions share a row instead of making the state
-  tall. `vertex.move` and `vertex.resize` place states and pseudo states; `vertex.move` also
-  moves a note or frame by its id.
+  leave the state. `delete` removes elements with their contents.
+- `timer.add` adds a timer that starts on entry, stops on exit and sends its event: `after` (once) or `every`
+  (repeating) a number with `unit`. Give `"app"` instead of the number, without `unit`, when the time is not known
+  in the model (a retry delay that grows, a value from configuration): the application sets it, and finds the timer
+  by its name, so give such a timer a `name` that says what it is (`retry`).
+- `transition.set` changes a transition's trigger, guard or actions, and moves an end to another vertex:
+  `{"transition": "t4", "to": "Fault"}` (or `from`). The transition keeps its id, trigger, guard and actions, and
+  the moved end is routed automatically. Use it rather than `delete` and `transition.add` when a transition should
+  start or end somewhere else. An initial state is never a target, and an internal transition has no ends to move.
+- `region.add` adds a region to a state. They are stacked top to bottom by default; `"side"` (`below`, `above`,
+  `right`, `left`) puts the new one along that edge of the state, next to all the others. With
+  `"beside": "<region>"` only that region is split, and the new one takes its half on that side: this is how a
+  state gets two regions side by side above a third. Regions are entered in reading order, top to bottom and left
+  to right.
+- `region.set` names a region, puts it on a sheet of its own (`own_sheet`) or sets the size of its cell among the
+  state's regions (`height`, `width`).
+- `vertex.move` and `vertex.resize` place states and pseudo states; `vertex.move` also moves a note or frame by
+  its id.
 
-A composite state with two orthogonal regions, history in one of them, a timer and an internal transition (a
-fragment: the root still needs its initial state):
+A composite state with two orthogonal regions side by side, history in one of them, a timer and an internal
+transition (a fragment: the root still needs its initial state):
 
 ```json
 {"commands": [
   {"command": "state.add", "params": {"name": "On"}},
   {"command": "region.add", "params": {"state": "On", "name": "Playback"}},
-  {"command": "region.add", "params": {"state": "On", "name": "Volume"}},
+  {"command": "region.add", "params": {"state": "On", "name": "Volume", "side": "right"}},
   {"command": "pseudo.add", "params": {"kind": "shallow-history", "in": "On/Playback"}},
   {"command": "state.add", "params": {"name": "Stopped", "in": "On/Playback"}},
   {"command": "transition.add", "params": {"from": "$3", "to": "On/Playback/Stopped"}},
@@ -128,6 +160,10 @@ that event as well.
   transition meant to start the composite over (a new job, a new release) targets the state inside it to start in,
   and only the transitions meant to resume target the composite.
 
+- Moving a transition's source (`transition.set` with `from`) does not look at its trigger: when it does not fit the
+  new source, the reply's problems say so. Fix the error at once.
+- A timer set by the application (`"app"`) starts with no time in `simulate` (`start retry (app)`); its event is
+  sent like any other timer's.
 - Each region has at most one initial state, and an initial state is never the target of a transition.
 - A state name is free text but must be unique in its region; give states short names (a word or two).
 - Long action lists on a transition make wide labels. Move them into the target's entry actions when they belong

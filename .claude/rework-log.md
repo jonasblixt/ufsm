@@ -896,3 +896,25 @@ Measured over the 21 valid legacy models (864 KB):
   pages at 1684 x 1190 pt (A2), vector with text, and 26 pages on Tabloid landscape and A4 portrait (scaled, centred).
   Tests: print 3; browser check: 5 for print. The browser check ran on this machine (Playwright and Chromium in a
   scratch folder): 500 pass, 0 fail, which is also the first run of M-SPLIT's region select and split checks.
+- 2026-12-02 MCP marker (Jonas: a green dot with "MCP", blinking on activity). The status bar's "Agent" marker
+  (robot icon, aqua) is a green dot and "MCP"; still shown only while an agent is connected. `AgentController.running`
+  (calls being answered); the shell blinks the dot while one runs and 900 ms after the last (most calls are over at
+  once), from `update` on any change. docs/mcp.md. Browser check: 2 checks added, not run (no Playwright found).
+- 2026-12-02 Skill refined for the day's additions (Jonas). SKILL.md: regions under each other or side by side are
+  decided when they are added (step 3; the layout keeps the arrangement, no command changes it), `transition.set
+  {from, to}` instead of delete and add, `timer.add` with `"app"` and a name, `region.add` `side`/`beside` and the
+  reading order, the example's regions side by side, two entries under "Things that go wrong". Style guide: rule 8
+  (when to stack, when side by side), `width` in Polishing 2, the layout does not rearrange regions. The example and
+  the new commands were run on the headless host (as written: 0 errors, 0 warnings).
+- 2026-12-02 The MCP skill is maintained with every change (Jonas: "make it a general habit"): working agreement in
+  CLAUDE.md, `.claude/rules/agents.md` (what calls for an update, how to write it, the headless check; loads with the
+  agent layer, the MCP server and the skill), a rule under "Every change" in docs/contributing.md.
+- 2026-12-02 A6 Working at the same time (Jonas: indications when Claude starts and finishes, "I see a risk that I
+  change something at the same time"). Core: tools `begin_work`/`end_work`, `AgentHost.beginWork/endWork/userChange`,
+  `userChangeNote` (compareDocuments of the document the agent last worked on and the current one, 12 lines at
+  most; nothing when the user took the edit back), `callTool` asks the host before every call: an editing call is
+  refused once with the note, any other gets it after its own reply. Editor: `AgentController.working` (any call
+  starts it, `WORK_IDLE_MS` 2 min, ends with the last client and with the channel), `seen` (session and document
+  after each call, compared by identity), marker classes `working` (1 s pulse) and `busy` (0.3 s blink),
+  `window.ufsm.agentWorking()`. Skill: "Working beside the user", steps 2 and 10; server INSTRUCTIONS; docs/mcp.md
+  "Working at the same time". Tests: core agent 2; browser check 7 (not run). Checked headless: both tools answer.

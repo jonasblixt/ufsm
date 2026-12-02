@@ -506,8 +506,20 @@ Goal (Jonas): an experience like SolidCraft's MCP, and diagrams that agents draw
       `.ufsm-setup.bak` before the last check and never overwritten, BOM kept, Store/APPDATA Claude Desktop folder by
       which has a config; server survives malformed lines and answers ping/initialize outside the queue; headless
       generated names checked and saves atomic
+- [x] A6 Working at the same time (Jonas 2026-12-02, decisions log): the status bar's marker is a green dot and "MCP",
+      pulsing while an agent works and blinking while a call runs; tools `begin_work {what}` / `end_work` (any call
+      starts the work, it ends on `end_work`, after 2 min without a call, or when the last agent disconnects); what
+      the user changed between two of the agent's calls is told with the next reply (as compare words it), and an
+      editing call (`batch`, `call_command`, `undo`, `redo`) is refused once; skill section "Working beside the
+      user", server instructions, docs/mcp.md (2026-12-02)
+- [ ] A6 follow-ups: Jonas to try it in `npm run dev` with Claude (does it call `begin_work`/`end_work`; is 2 min
+      (`WORK_IDLE_MS`) right for the pauses between its calls; the pulse and the blink told apart); the browser check's
+      9 new checks have never run (no Playwright on the machine used); nothing warns the user at the moment of
+      editing while an agent works (only the marker and its tooltip); the work is one state for all connected agents;
+      a user's change during a call that is still running (a screenshot) is not noticed
 - [ ] A5 follow-ups: Jonas to check `setup` against the clients (CLAUDE_CONFIG_DIR handling, Claude Desktop's MSIX
-      folder) and try the Agent marker in `npm run dev`; setup registers the absolute node path (re-run after a Node
+      folder) and try the marker in `npm run dev` (a green dot and "MCP" since 2026-12-02, blinking while a call runs;
+      its two browser checks have not run); setup registers the absolute node path (re-run after a Node
       upgrade); VS Code Insiders and profiles are not covered
 
 ### Open questions

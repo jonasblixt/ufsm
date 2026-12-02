@@ -112,15 +112,44 @@ export function createShell(app: App): Shell {
     problemsEl.classList.toggle("has-errors", errors > 0);
   };
 
-  /** The status bar's marker while an AI agent is connected (nothing otherwise). */
+  /** The agent calls the marker has shown, and until when it blinks for the last one (a call is often over at once). */
+  let agentCalls = 0;
+  let agentBlinkUntil = 0;
+  let agentTimer: number | undefined;
+  const AGENT_BLINK_MS = 900;
+
+  /** Stop the marker's blinking once no call runs and the last one's time is up. */
+  const settleAgents = (): void => {
+    agentTimer = undefined;
+    const left = agentBlinkUntil - Date.now();
+    if (app.agents.running > 0 || left > 0) agentTimer = window.setTimeout(settleAgents, Math.max(left, 100));
+    else agentsEl.classList.remove("busy");
+  };
+
+  /**
+   * The status bar's marker while an AI agent is connected (nothing otherwise): a green dot and "MCP". The dot pulses
+   * while an agent works (it may change the machine), and blinks while a call runs and a moment after.
+   */
   const updateAgents = (): void => {
     const a = app.agents;
+    if (a.running > 0 || a.calls !== agentCalls) {
+      agentCalls = a.calls;
+      agentBlinkUntil = Date.now() + AGENT_BLINK_MS;
+      agentsEl.classList.add("busy");
+      if (agentTimer === undefined) agentTimer = window.setTimeout(settleAgents, AGENT_BLINK_MS);
+    }
     const n = a.listening ? a.clients : 0;
     agentsEl.hidden = n === 0;
+    const work = a.working;
+    agentsEl.classList.toggle("working", work !== undefined);
     agentsEl.title =
       n === 0
         ? ""
-        : `${n === 1 ? "An AI agent is" : `${n} AI agents are`} connected on 127.0.0.1:${a.port ?? "?"}: changes it makes land in the machine shown, one undo step each. Click for Settings › Agents.`;
+        : `${
+            work
+              ? `An agent is working${work.what ? ` on: ${work.what}` : ""}. It may change the machine: what you change meanwhile, it is told about.\n`
+              : ""
+          }${n === 1 ? "An AI agent is" : `${n} AI agents are`} connected on 127.0.0.1:${a.port ?? "?"}: changes it makes land in the machine shown, one undo step each. Click for Settings › Agents.`;
   };
 
   /** Re-render the Preact parts of the window and the explorer rows from the current state. */
@@ -320,6 +349,7 @@ export function createShell(app: App): Shell {
   const shell: Shell = {
     palette,
     update: (c) => {
+      updateAgents(); // a call's end comes as a status message ("chrome")
       if (c.has("active")) activated();
       if (c.has("document") || c.has("active")) {
         updateTitle();
