@@ -918,3 +918,6 @@ Measured over the 21 valid legacy models (864 KB):
   after each call, compared by identity), marker classes `working` (1 s pulse) and `busy` (0.3 s blink),
   `window.ufsm.agentWorking()`. Skill: "Working beside the user", steps 2 and 10; server INSTRUCTIONS; docs/mcp.md
   "Working at the same time". Tests: core agent 2; browser check 7 (not run). Checked headless: both tools answer.
+- 2026-12-22 Security updates: vite 7.3.8, cookie 0.18.3, fast-uri 3.1.9 (Dependabot); Tauri 2.13 (glib 0.22 on Linux)
+  and tauri-plugin-updater 2.14.1 (zip 9.10 on Windows) with the matching npm packages. `rust-version` 1.94: the
+  plugins' MSRV, and cargo keeps Tauri at 2.12 with a lower one. Nothing to change in the MCP skill.

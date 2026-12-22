@@ -3,22 +3,22 @@
 
 [package]
 name = "ufsm-editor"
-version = "0.13.0"
+version = "0.13.1"
 description = "uFSM statechart editor"
 authors = ["Jonas Blixt"]
 license = "GPL-3.0-or-later"
 repository = "https://github.com/jonasblixt/ufsm"
 edition = "2021"
-rust-version = "1.90"
+rust-version = "1.94"
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
-tauri = { version = "2", features = [] }
+tauri = { version = "2.13", features = [] }
 tauri-plugin-dialog = "2"
 tauri-plugin-fs = "2"
-tauri-plugin-updater = "2.13"
+tauri-plugin-updater = "2.14.1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 getrandom = "0.3"
